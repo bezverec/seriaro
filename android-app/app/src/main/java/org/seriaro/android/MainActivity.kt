@@ -155,6 +155,8 @@ private enum class PendingAction(val message: Int) {
     WATCH_THROUGH(R.string.confirm_mark_watched_through),
 }
 
+private enum class LibraryPage { FOLLOWING, NEW_EPISODES, WATCH_HISTORY }
+
 @Composable
 private fun TrackerScreen(
     state: ScreenState,
@@ -166,6 +168,7 @@ private fun TrackerScreen(
     var pairingOrigin by rememberSaveable { mutableStateOf(NavigationTab.FOLLOWING) }
     var followingQuery by rememberSaveable { mutableStateOf("") }
     var followingFilter by rememberSaveable { mutableStateOf(FollowingFilter.ACTIVE) }
+    var libraryPage by rememberSaveable { mutableStateOf(LibraryPage.FOLLOWING) }
     var action by rememberSaveable { mutableStateOf<PendingAction?>(null) }
     var mergeFile by rememberSaveable { mutableStateOf(true) }
     var legacyId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -187,18 +190,31 @@ private fun TrackerScreen(
         showDetail = true
         model.show(it)
     }
+    val openEpisode: (Series, EpisodeKey) -> Unit = { series, key ->
+        openSeries(series)
+        selectedSeason = key.season.toInt()
+        focusSeriesId = key.seriesId.toLong()
+        focusEpisodeNumber = key.number.toInt()
+    }
+    val hasDashboard = state.dashboard != null
+    LaunchedEffect(libraryPage, hasDashboard) {
+        if (!hasDashboard) return@LaunchedEffect
+        when (libraryPage) {
+            LibraryPage.NEW_EPISODES -> model.loadNewEpisodes()
+            LibraryPage.WATCH_HISTORY -> model.loadWatchHistory()
+            LibraryPage.FOLLOWING -> Unit
+        }
+    }
     LaunchedEffect(episodeLink, state.dashboard, state.busy) {
         if (episodeLink == null || state.busy || state.dashboard == null) return@LaunchedEffect
         val series = state.dashboard.following.firstOrNull { it.series.id == episodeLink.seriesId }?.series
         if (series != null) {
             page = NavigationTab.FOLLOWING
+            libraryPage = LibraryPage.FOLLOWING
             action = null
             legacyId = null
             pairingId = null
-            openSeries(series)
-            selectedSeason = episodeLink.season.toInt()
-            focusSeriesId = episodeLink.seriesId.toLong()
-            focusEpisodeNumber = episodeLink.number.toInt()
+            openEpisode(series, episodeLink)
         }
         onLinkConsumed()
     }
@@ -209,7 +225,7 @@ private fun TrackerScreen(
         if (legacy != null && !state.busy) openSeries(legacy)
     }
     val hasInternalBack = action != null || pairingId != null || showDetail ||
-        legacy != null || page != NavigationTab.FOLLOWING
+        legacy != null || page != NavigationTab.FOLLOWING || libraryPage != LibraryPage.FOLLOWING
     BackHandler(enabled = hasInternalBack) {
         when {
             action != null -> action = null
@@ -217,6 +233,7 @@ private fun TrackerScreen(
             showDetail -> closeDetail()
             legacy != null -> cancelPairing()
             page != NavigationTab.FOLLOWING -> page = NavigationTab.FOLLOWING
+            libraryPage != LibraryPage.FOLLOWING -> libraryPage = LibraryPage.FOLLOWING
         }
     }
     val context = LocalContext.current
@@ -319,6 +336,7 @@ private fun TrackerScreen(
                                 .background(if (active) colors.primary else colors.surface)
                                 .selectable(selected = active, role = Role.Tab) {
                                     page = candidate
+                                    libraryPage = LibraryPage.FOLLOWING
                                     showDetail = false
                                     legacyId = null
                                     pairingId = null
@@ -365,6 +383,8 @@ private fun TrackerScreen(
                     selectSeason = { selectedSeason = it.toInt() },
                     enabled = canAct,
                     archived = detailProgress?.archived == true,
+                    paused = detailProgress?.paused == true,
+                    spoilerFree = dashboard.settings.spoilerFree,
                     premierePolicy = detailProgress?.premierePolicy ?: PremierePolicy.EVERY_EPISODE,
                     focusedEpisode = focusEpisodeNumber?.toUInt()?.takeIf { focusSeriesId == detail.id.toLong() },
                     onEpisodeFocused = { focusEpisodeNumber = null },
@@ -394,10 +414,31 @@ private fun TrackerScreen(
                         action = if (watched) PendingAction.MARK_SEASON_WATCHED else PendingAction.MARK_SEASON_UNWATCHED
                     },
                     onArchive = { model.setArchived(detail, it) },
+                    onPause = { model.setPaused(detail, it) },
+                )
+                page == NavigationTab.FOLLOWING && libraryPage == LibraryPage.NEW_EPISODES -> NewEpisodesPage(
+                    entries = state.newEpisodes,
+                    newestFirst = state.newestFirst,
+                    spoilerFree = dashboard.settings.spoilerFree,
+                    enabled = canAct,
+                    onBack = { libraryPage = LibraryPage.FOLLOWING },
+                    onSort = model::loadNewEpisodes,
+                    onOpen = { key ->
+                        dashboard.following.firstOrNull { it.series.id == key.seriesId }?.let {
+                            openEpisode(it.series, key)
+                        }
+                    },
+                    onWatch = model::markNextWatched,
+                )
+                page == NavigationTab.FOLLOWING && libraryPage == LibraryPage.WATCH_HISTORY -> WatchHistoryPage(
+                    state = state,
+                    model = model,
+                    onBack = { libraryPage = LibraryPage.FOLLOWING },
                 )
                 page == NavigationTab.FOLLOWING -> FollowingPage(
                     series = dashboard.following,
                     continueWatching = dashboard.continueWatching,
+                    spoilerFree = dashboard.settings.spoilerFree,
                     query = followingQuery,
                     changeQuery = { followingQuery = it },
                     filter = followingFilter,
@@ -405,14 +446,21 @@ private fun TrackerScreen(
                     model = model,
                     enabled = canAct,
                     open = openSeries,
-                    onSearch = { page = NavigationTab.SEARCH; showDetail = false },
+                    onSearch = {
+                        page = NavigationTab.SEARCH
+                        showDetail = false
+                    },
+                    onNewEpisodes = { libraryPage = LibraryPage.NEW_EPISODES },
+                    onWatchHistory = { libraryPage = LibraryPage.WATCH_HISTORY },
                 )
                 page == NavigationTab.SEARCH -> SearchScreen(
                     state, model, legacy, openSeries, followSeries,
                     pair = { pairingId = it.id.toLong() },
                     cancelPairing = cancelPairing,
                 )
-                page == NavigationTab.CALENDAR -> CalendarScreen(dashboard.upcoming, canAct, model::refreshCalendar) { id ->
+                page == NavigationTab.CALENDAR -> CalendarScreen(
+                    dashboard.upcoming, dashboard.settings.spoilerFree, canAct, model::refreshCalendar,
+                ) { id ->
                     dashboard.following.find { it.series.id == id }?.series?.let(openSeries)
                 }
                 page == NavigationTab.SETTINGS -> SettingsScreen(

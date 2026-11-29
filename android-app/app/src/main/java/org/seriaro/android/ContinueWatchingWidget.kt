@@ -46,7 +46,8 @@ class ContinueWatchingWidgetWorker(context: Context, parameters: WorkerParameter
         if (widgetIds.isEmpty()) return@withContext Result.success()
 
         try {
-            val localized = app.localized(app.tracker.settings().language)
+            val settings = app.tracker.settings()
+            val localized = app.localized(settings.language)
             val entries = app.tracker.continueWatching(localDate(), episodeRows.size.toUInt())
             val home = PendingIntent.getActivity(app, 0, mainActivityIntent(app), PendingIntent.FLAG_IMMUTABLE)
             val views = RemoteViews(app.packageName, R.layout.continue_watching_widget).apply {
@@ -62,8 +63,13 @@ class ContinueWatchingWidgetWorker(context: Context, parameters: WorkerParameter
                         val code = localized.getString(
                             R.string.episode_code, episode.season.toInt(), episode.number.toInt(),
                         )
-                        val title = episode.name.ifBlank { localized.getString(R.string.untitled_episode) }
-                        setTextViewText(row, localized.getString(R.string.continue_widget_episode, entry.seriesName, code, title))
+                        val label = if (settings.spoilerFree) {
+                            localized.getString(R.string.continue_widget_episode_hidden, entry.seriesName, code)
+                        } else {
+                            val title = episode.name.ifBlank { localized.getString(R.string.untitled_episode) }
+                            localized.getString(R.string.continue_widget_episode, entry.seriesName, code, title)
+                        }
+                        setTextViewText(row, label)
                         val key = EpisodeKey(episode.seriesId, episode.season, episode.number)
                         setOnClickPendingIntent(
                             row,

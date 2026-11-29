@@ -109,6 +109,16 @@ internal fun SettingsScreen(
             }
         }
         BorderedPanel {
+            SettingsHeading(R.string.spoiler_free)
+            Subtle(stringResource(R.string.spoiler_free_hint))
+            ActionButton(
+                if (settings.spoilerFree) R.string.show_episode_details else R.string.hide_episode_details,
+                enabled,
+            ) {
+                model.applySettings(settings.copy(spoilerFree = !settings.spoilerFree))
+            }
+        }
+        BorderedPanel {
             SettingsHeading(R.string.notifications)
             Subtle(stringResource(R.string.notifications_hint))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -25,6 +25,9 @@ import org.seriaro.core.PremierePolicy
 import org.seriaro.core.SeriesProgress
 import org.seriaro.core.Series
 import org.seriaro.core.Settings
+import org.seriaro.core.NextEpisode
+import org.seriaro.core.WatchHistoryEntry
+import org.seriaro.core.WatchHistoryFilter
 import org.seriaro.core.accentUsesDarkText
 import org.seriaro.core.filterFollowing
 import java.io.ByteArrayOutputStream
@@ -55,6 +58,12 @@ internal data class ScreenState(
     val detail: Series? = null,
     val episodes: List<EpisodeState> = emptyList(),
     val watchedSeasons: List<UInt> = emptyList(),
+    val newEpisodes: List<NextEpisode>? = null,
+    val newestFirst: Boolean = true,
+    val watchHistory: List<WatchHistoryEntry>? = null,
+    val historyFilter: WatchHistoryFilter = WatchHistoryFilter.THIS_WEEK,
+    val editingWatchDate: WatchHistoryEntry? = null,
+    val watchDateError: Boolean = false,
     val credentials: CredentialsSummary = CredentialsSummary(),
     val busy: Boolean = false,
     val message: UiMessage? = null,
@@ -110,13 +119,15 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
 
     fun watched(state: EpisodeState) = operation {
         val episode = state.episode
-        app.tracker.setWatched(EpisodeKey(episode.seriesId, episode.season, episode.number), !state.watched)
+        app.tracker.setWatchedOn(
+            EpisodeKey(episode.seriesId, episode.season, episode.number), !state.watched, localDate(),
+        )
         snapshot()
     }
 
     fun markNextWatched(episode: Episode) = operation {
         val key = EpisodeKey(episode.seriesId, episode.season, episode.number)
-        val marked = app.tracker.markEpisodeWatched(key)
+        val marked = app.tracker.markEpisodeWatchedOn(key, localDate())
         snapshot().copy(message = if (marked) UiMessage.status(R.string.status_next_watched, key) else null)
     }
 
@@ -130,7 +141,7 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
     }
 
     fun markWatchedThrough(key: EpisodeKey) = operation {
-        app.tracker.markWatchedThrough(key)
+        app.tracker.markWatchedThroughOn(key, localDate())
         snapshot().copy(message = UiMessage.status(R.string.status_watched_through))
     }
 
@@ -144,7 +155,7 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
     }
 
     fun setEpisodesWatched(series: Series, season: UInt?, watched: Boolean) = operation {
-        app.tracker.setEpisodesWatched(series.id, season, watched)
+        app.tracker.setEpisodesWatchedOn(series.id, season, watched, localDate())
         val status = if (season == null) {
             if (watched) R.string.status_marked_all_watched else R.string.status_marked_all_unwatched
         } else {
@@ -156,6 +167,36 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
     fun setArchived(series: Series, archived: Boolean) = operation {
         app.tracker.setArchived(series.id, archived)
         snapshot().copy(message = UiMessage.status(if (archived) R.string.status_archived else R.string.status_unarchived))
+    }
+
+    fun setPaused(series: Series, paused: Boolean) = operation {
+        app.tracker.setPaused(series.id, paused)
+        snapshot()
+    }
+
+    fun loadNewEpisodes(newestFirst: Boolean = state.value.newestFirst) = operation {
+        copy(newEpisodes = app.tracker.newEpisodes(localDate(), newestFirst), newestFirst = newestFirst)
+    }
+
+    fun loadWatchHistory(filter: WatchHistoryFilter = state.value.historyFilter) = operation {
+        copy(watchHistory = app.tracker.watchHistory(localDate(), filter), historyFilter = filter)
+    }
+
+    fun editWatchDate(entry: WatchHistoryEntry?) = mutable.update {
+        if (it.busy) it else it.copy(editingWatchDate = entry, watchDateError = false)
+    }
+
+    fun saveWatchDate(entry: WatchHistoryEntry, date: String?) = operation {
+        try {
+            app.tracker.updateWatchDate(entry.key, date, localDate())
+            copy(
+                watchHistory = app.tracker.watchHistory(localDate(), historyFilter),
+                editingWatchDate = null,
+                watchDateError = false,
+            )
+        } catch (_: CoreException.InvalidDate) {
+            copy(watchDateError = true)
+        }
     }
 
     suspend fun filteredFollowing(entries: List<SeriesProgress>, query: String, filter: FollowingFilter) =
@@ -188,7 +229,12 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
     }
 
     fun applySettings(settings: Settings) = operation {
-        app.tracker.setSettings(settings)
+        synchronized(app.premiereNotificationLock) {
+            app.tracker.setSettings(settings)
+            if (settings.spoilerFree && dashboard?.settings?.spoilerFree != true) {
+                PremiereWorker.clearPostedPremieres(app)
+            }
+        }
         if (dashboard?.settings?.notificationsEnabled != settings.notificationsEnabled) {
             PremiereWorker.applyNotificationPreference(app, settings.notificationsEnabled)
         }
@@ -225,7 +271,7 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
             }
             output.toByteArray()
         }
-        app.tracker.importBackup(data, merge)
+        synchronized(app.premiereNotificationLock) { app.tracker.importBackup(data, merge) }
         snapshotAfterImport()
     }
 
@@ -244,6 +290,9 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
     private fun ScreenState.snapshotAfterImport(): ScreenState {
         val updated = snapshot(null)
         updated.dashboard?.settings?.let {
+            if (it.spoilerFree && dashboard?.settings?.spoilerFree != true) {
+                synchronized(app.premiereNotificationLock) { PremiereWorker.clearPostedPremieres(app) }
+            }
             PremiereWorker.applyNotificationPreference(app, it.notificationsEnabled)
         }
         return updated.copy(message = UiMessage.status(R.string.status_imported))
@@ -275,7 +324,8 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
                 updated.copy(busy = false, message = message)
             }
             if (initial.dashboard?.continueWatching != updated.dashboard?.continueWatching ||
-                initial.dashboard?.settings?.language != updated.dashboard?.settings?.language
+                initial.dashboard?.settings?.language != updated.dashboard?.settings?.language ||
+                initial.dashboard?.settings?.spoilerFree != updated.dashboard?.settings?.spoilerFree
             ) {
                 ContinueWatchingWidget.scheduleUpdate(app)
             }
@@ -283,7 +333,8 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
     }
 
     private fun ScreenState.snapshot(preferredDetail: Series? = detail): ScreenState {
-        val updated = app.tracker.dashboard(localDate())
+        val today = localDate()
+        val updated = app.tracker.dashboard(today)
         val updatedDetail = updated.following.firstOrNull { it.series.id == preferredDetail?.id }?.series
         return copy(
             dashboard = updated,
@@ -291,6 +342,8 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
             detail = updatedDetail,
             episodes = updatedDetail?.let { app.tracker.episodes(it.id) }.orEmpty(),
             watchedSeasons = updatedDetail?.let { app.tracker.watchedSeasons(it.id) }.orEmpty(),
+            newEpisodes = newEpisodes?.let { app.tracker.newEpisodes(today, newestFirst) },
+            watchHistory = watchHistory?.let { app.tracker.watchHistory(today, historyFilter) },
         )
     }
 

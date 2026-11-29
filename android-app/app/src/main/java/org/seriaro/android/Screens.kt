@@ -121,6 +121,7 @@ internal fun Subtle(text: String) {
 internal fun FollowingPage(
     series: List<SeriesProgress>,
     continueWatching: List<NextEpisode>,
+    spoilerFree: Boolean,
     query: String,
     changeQuery: (String) -> Unit,
     filter: FollowingFilter,
@@ -129,13 +130,21 @@ internal fun FollowingPage(
     enabled: Boolean,
     open: (Series) -> Unit,
     onSearch: () -> Unit,
+    onNewEpisodes: () -> Unit,
+    onWatchHistory: () -> Unit,
 ) {
     val nextBySeries = remember(continueWatching) { continueWatching.associateBy { it.episode.seriesId } }
     val visible by produceState<List<SeriesProgress>?>(null, series, query, filter) {
         value = model.filteredFollowing(series, query, filter)
     }
     LazyColumn(contentPadding = screenPadding, verticalArrangement = screenSpacing) {
-        item { SectionHeading(R.string.nav_following) }
+        item {
+            SectionHeading(R.string.nav_following)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionButton(R.string.new_episodes, enabled, onClick = onNewEpisodes)
+                ActionButton(R.string.watch_history, enabled, onClick = onWatchHistory)
+            }
+        }
         if (series.isEmpty()) {
             item {
                 BorderedPanel {
@@ -176,6 +185,7 @@ internal fun FollowingPage(
                     Text(progress.series.name, style = MaterialTheme.typography.titleLarge)
                     progress.series.firstAirDate?.let { Subtle(dateLabel(it)) }
                     if (progress.archived) Subtle(stringResource(R.string.archived))
+                    if (progress.paused) Subtle(stringResource(R.string.following_paused))
                     val count = progress.watchedCount.toInt()
                     Subtle(pluralStringResource(R.plurals.watched_count, count, count, progress.episodeCount.toInt()))
                     val fraction = if (progress.episodeCount == 0u) 0f
@@ -190,8 +200,13 @@ internal fun FollowingPage(
                 }
                 nextBySeries[progress.series.id]?.episode?.let { next ->
                     val code = stringResource(R.string.episode_code, next.season.toInt(), next.number.toInt())
-                    val name = next.name.ifBlank { stringResource(R.string.untitled_episode) }
-                    Text(stringResource(R.string.continue_episode, code, name), style = MaterialTheme.typography.bodyMedium)
+                    val label = if (spoilerFree) {
+                        stringResource(R.string.continue_episode_hidden, code)
+                    } else {
+                        val name = next.name.ifBlank { stringResource(R.string.untitled_episode) }
+                        stringResource(R.string.continue_episode, code, name)
+                    }
+                    Text(label, style = MaterialTheme.typography.bodyMedium)
                     ActionButton(R.string.mark_watched, enabled) { model.markNextWatched(next) }
                 }
             }
@@ -205,6 +220,7 @@ private val FollowingFilter.label: Int
         FollowingFilter.IN_PROGRESS -> R.string.following_in_progress
         FollowingFilter.COMPLETED -> R.string.following_completed
         FollowingFilter.ARCHIVED -> R.string.following_archive
+        FollowingFilter.PAUSED -> R.string.following_paused
         FollowingFilter.ALL -> R.string.following_all
     }
 
@@ -322,6 +338,8 @@ internal fun SeriesDetail(
     selectSeason: (UInt) -> Unit,
     enabled: Boolean,
     archived: Boolean,
+    paused: Boolean,
+    spoilerFree: Boolean,
     premierePolicy: PremierePolicy,
     focusedEpisode: UInt?,
     onEpisodeFocused: () -> Unit,
@@ -336,6 +354,7 @@ internal fun SeriesDetail(
     onSetAllWatched: (Boolean) -> Unit,
     onSetSeasonWatched: (UInt, Boolean) -> Unit,
     onArchive: (Boolean) -> Unit,
+    onPause: (Boolean) -> Unit,
 ) {
     val grouped = episodes.groupBy { it.episode.season }
     val seasons = (grouped.keys + watchedSeasons).sorted()
@@ -374,6 +393,7 @@ internal fun SeriesDetail(
                 Text(series.name, style = MaterialTheme.typography.headlineMedium)
                 series.firstAirDate?.let { Subtle(dateLabel(it)) }
                 if (archived) Subtle(stringResource(R.string.archived))
+                if (paused) Subtle(stringResource(R.string.following_paused))
             }
             if (series.overview.isNotBlank()) Text(series.overview, Modifier.padding(top = 8.dp))
             val catalogUrl = series.catalogUrl
@@ -382,6 +402,11 @@ internal fun SeriesDetail(
                 ActionButton(R.string.tvmaze_show) { uri.openUri(catalogUrl) }
             } else {
                 Subtle(stringResource(R.string.legacy_series))
+            }
+            if (!archived) {
+                ActionButton(if (paused) R.string.resume_series else R.string.pause_series, enabled) {
+                    onPause(!paused)
+                }
             }
             Subtle(stringResource(R.string.notifications))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -431,11 +456,19 @@ internal fun SeriesDetail(
         if (seasonEpisodes.isEmpty()) item { Subtle(stringResource(R.string.episodes_empty)) }
         items(seasonEpisodes, key = { "${it.episode.season}-${it.episode.number}" }) { item ->
             val ep = item.episode
+            var revealed by rememberSaveable(series.id.toLong(), spoilerFree, item.watched) { mutableStateOf(false) }
+            val hideDetails = spoilerFree && !item.watched && !revealed
             BorderedPanel {
                 EpisodeCode(ep.season, ep.number)
-                Text(ep.name.ifBlank { stringResource(R.string.untitled_episode) }, style = MaterialTheme.typography.titleLarge)
+                if (!hideDetails) {
+                    Text(ep.name.ifBlank { stringResource(R.string.untitled_episode) }, style = MaterialTheme.typography.titleLarge)
+                }
                 ep.airDate?.let { Subtle(dateLabel(it)) }
-                if (ep.overview.isNotBlank()) Text(ep.overview)
+                if (hideDetails) {
+                    ActionButton(R.string.reveal_episode_details) { revealed = true }
+                } else if (ep.overview.isNotBlank()) {
+                    Text(ep.overview)
+                }
                 ActionButton(if (item.watched) R.string.mark_unwatched else R.string.mark_watched, enabled, primary = item.watched) {
                     onWatch(item)
                 }
@@ -453,7 +486,13 @@ private val PremierePolicy.label: Int
     }
 
 @Composable
-internal fun CalendarScreen(premieres: List<Premiere>, enabled: Boolean, refresh: () -> Unit, open: (UInt) -> Unit) {
+internal fun CalendarScreen(
+    premieres: List<Premiere>,
+    spoilerFree: Boolean,
+    enabled: Boolean,
+    refresh: () -> Unit,
+    open: (UInt) -> Unit,
+) {
     LazyColumn(contentPadding = screenPadding, verticalArrangement = screenSpacing) {
         item {
             SectionHeading(R.string.nav_calendar)
@@ -474,7 +513,9 @@ internal fun CalendarScreen(premieres: List<Premiere>, enabled: Boolean, refresh
                 BorderedPanel(Modifier.clickable(enabled = enabled) { open(ep.seriesId) }) {
                     Text(entry.seriesName, style = MaterialTheme.typography.titleLarge)
                     EpisodeCode(ep.season, ep.number)
-                    Text(ep.name.ifBlank { stringResource(R.string.untitled_episode) })
+                    if (!spoilerFree || entry.watched) {
+                        Text(ep.name.ifBlank { stringResource(R.string.untitled_episode) })
+                    }
                     if (entry.watched) Subtle(stringResource(R.string.watched))
                 }
             }
@@ -483,7 +524,7 @@ internal fun CalendarScreen(premieres: List<Premiere>, enabled: Boolean, refresh
 }
 
 @Composable
-private fun EpisodeCode(season: UInt, number: UInt) {
+internal fun EpisodeCode(season: UInt, number: UInt) {
     Text(
         stringResource(R.string.episode_code, season.toInt(), number.toInt()),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -492,7 +533,7 @@ private fun EpisodeCode(season: UInt, number: UInt) {
 }
 
 @Composable
-private fun dateLabel(date: String): String {
+internal fun dateLabel(date: String): String {
     val locale = LocalConfiguration.current.locales[0]
     if (locale.language == "tlh") return date
     return LocalDate.parse(date).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale))

@@ -5,7 +5,7 @@ mod webdav;
 
 use std::path::PathBuf;
 
-use chrono::{Days, NaiveDate};
+use chrono::{Datelike, Days, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 uniffi::setup_scaffolding!();
@@ -116,6 +116,8 @@ pub struct Settings {
     pub navigation_order: Vec<NavigationTab>,
     #[serde(default = "notifications_enabled_by_default")]
     pub notifications_enabled: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub spoiler_free: bool,
 }
 
 impl Default for Settings {
@@ -125,6 +127,7 @@ impl Default for Settings {
             language: Language::default(),
             navigation_order: default_navigation_order(),
             notifications_enabled: notifications_enabled_by_default(),
+            spoiler_free: false,
         }
     }
 }
@@ -163,6 +166,7 @@ pub struct SeriesProgress {
     pub watched_count: u32,
     pub episode_count: u32,
     pub archived: bool,
+    pub paused: bool,
     pub premiere_policy: PremierePolicy,
 }
 
@@ -189,6 +193,7 @@ pub enum FollowingFilter {
     Completed,
     Archived,
     All,
+    Paused,
 }
 
 #[uniffi::export]
@@ -202,13 +207,13 @@ pub fn filter_following(
         .into_iter()
         .filter(|entry| {
             let complete = entry.episode_count > 0 && entry.watched_count == entry.episode_count;
+            let active = !entry.archived && !entry.paused;
             let matches_filter = match filter {
-                FollowingFilter::Active => !entry.archived,
-                FollowingFilter::InProgress => {
-                    !entry.archived && entry.watched_count > 0 && !complete
-                }
-                FollowingFilter::Completed => !entry.archived && complete,
+                FollowingFilter::Active => active,
+                FollowingFilter::InProgress => active && entry.watched_count > 0 && !complete,
+                FollowingFilter::Completed => active && complete,
                 FollowingFilter::Archived => entry.archived,
+                FollowingFilter::Paused => !entry.archived && entry.paused,
                 FollowingFilter::All => true,
             };
             matches_filter
@@ -232,11 +237,26 @@ pub struct Dashboard {
     pub continue_watching: Vec<NextEpisode>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash, uniffi::Record)]
 pub struct EpisodeKey {
     pub series_id: u32,
     pub season: u32,
     pub number: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum WatchHistoryFilter {
+    ThisWeek,
+    All,
+    Undated,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct WatchHistoryEntry {
+    pub key: EpisodeKey,
+    pub series_name: String,
+    pub episode_name: String,
+    pub watched_on: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -331,7 +351,12 @@ impl Tracker {
     }
 
     pub fn set_watched(&self, key: EpisodeKey, watched: bool) -> Result<()> {
-        self.store.set_watched(&key, watched)
+        self.store.set_watched(&key, watched, None)
+    }
+
+    pub fn set_watched_on(&self, key: EpisodeKey, watched: bool, today: String) -> Result<()> {
+        parse_date(&today)?;
+        self.store.set_watched(&key, watched, Some(&today))
     }
 
     pub fn continue_watching(&self, today: String, limit: u32) -> Result<Vec<NextEpisode>> {
@@ -339,12 +364,63 @@ impl Tracker {
         self.store.continue_watching(&today, limit)
     }
 
+    pub fn new_episodes(&self, today: String, newest_first: bool) -> Result<Vec<NextEpisode>> {
+        parse_date(&today)?;
+        self.store.new_episodes(&today, newest_first)
+    }
+
+    pub fn watch_history(
+        &self,
+        today: String,
+        filter: WatchHistoryFilter,
+    ) -> Result<Vec<WatchHistoryEntry>> {
+        let date = parse_date(&today)?;
+        let week = match filter {
+            WatchHistoryFilter::ThisWeek => Some(
+                date.checked_sub_days(Days::new(u64::from(date.weekday().num_days_from_monday())))
+                    .ok_or(CoreError::InvalidDate)?
+                    .to_string(),
+            ),
+            WatchHistoryFilter::All | WatchHistoryFilter::Undated => None,
+        };
+        self.store.watch_history(
+            week.as_deref(),
+            &today,
+            filter == WatchHistoryFilter::Undated,
+        )
+    }
+
+    pub fn update_watch_date(
+        &self,
+        key: EpisodeKey,
+        date: Option<String>,
+        today: String,
+    ) -> Result<()> {
+        let today = parse_date(&today)?;
+        if let Some(value) = &date {
+            if parse_date(value)? > today {
+                return Err(CoreError::InvalidDate);
+            }
+        }
+        self.store.update_watch_date(&key, date.as_deref())
+    }
+
     pub fn mark_episode_watched(&self, key: EpisodeKey) -> Result<bool> {
-        self.store.mark_episode_watched(&key)
+        self.store.mark_episode_watched(&key, None)
+    }
+
+    pub fn mark_episode_watched_on(&self, key: EpisodeKey, today: String) -> Result<bool> {
+        parse_date(&today)?;
+        self.store.mark_episode_watched(&key, Some(&today))
     }
 
     pub fn mark_watched_through(&self, key: EpisodeKey) -> Result<()> {
-        self.store.mark_watched_through(&key)
+        self.store.mark_watched_through(&key, None)
+    }
+
+    pub fn mark_watched_through_on(&self, key: EpisodeKey, today: String) -> Result<()> {
+        parse_date(&today)?;
+        self.store.mark_watched_through(&key, Some(&today))
     }
 
     pub fn set_premiere_policy(&self, id: u32, policy: PremierePolicy) -> Result<()> {
@@ -355,17 +431,36 @@ impl Tracker {
         self.store.set_archived(id, archived)
     }
 
+    pub fn set_paused(&self, id: u32, paused: bool) -> Result<()> {
+        self.store.set_paused(id, paused)
+    }
+
     pub fn mark_all_watched(&self, id: u32) -> Result<()> {
-        self.store.mark_episodes_watched(id, None)
+        self.store.mark_episodes_watched(id, None, None)
     }
 
     pub fn mark_season_watched(&self, id: u32, season: u32) -> Result<()> {
-        self.store.mark_episodes_watched(id, Some(season))
+        self.store.mark_episodes_watched(id, Some(season), None)
     }
 
     pub fn set_episodes_watched(&self, id: u32, season: Option<u32>, watched: bool) -> Result<()> {
         if watched {
-            self.store.mark_episodes_watched(id, season)
+            self.store.mark_episodes_watched(id, season, None)
+        } else {
+            self.store.mark_episodes_unwatched(id, season)
+        }
+    }
+
+    pub fn set_episodes_watched_on(
+        &self,
+        id: u32,
+        season: Option<u32>,
+        watched: bool,
+        today: String,
+    ) -> Result<()> {
+        parse_date(&today)?;
+        if watched {
+            self.store.mark_episodes_watched(id, season, Some(&today))
         } else {
             self.store.mark_episodes_unwatched(id, season)
         }

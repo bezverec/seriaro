@@ -151,4 +151,25 @@
     <string name="premiere_every_episode">Každý díl</string>
     <string name="premiere_season_only">Premiéry řad</string>
     <string name="premiere_muted">Vypnuto</string>
+    <string name="new_episodes">Nové díly ke zhlédnutí</string>
+    <string name="new_episodes_empty">Žádné odvysílané díly ke zhlédnutí.</string>
+    <string name="newest_first">Od nejnovějších</string>
+    <string name="oldest_first">Od nejstarších</string>
+    <string name="spoiler_free">Režim bez spoilerů</string>
+    <string name="spoiler_free_hint">Skryje názvy a popisy nezhlédnutých dílů v aplikaci, widgetu a oznámeních.</string>
+    <string name="hide_episode_details">Skrýt podrobnosti dílů</string>
+    <string name="show_episode_details">Zobrazovat podrobnosti dílů</string>
+    <string name="reveal_episode_details">Odhalit podrobnosti</string>
+    <string name="continue_episode_hidden">Další díl · %1$s</string>
+    <string name="following_paused">Pozastavené</string>
+    <string name="pause_series">Pozastavit seriál</string>
+    <string name="resume_series">Obnovit sledování</string>
+    <string name="watch_history">Historie sledování</string>
+    <string name="watch_history_empty">V tomto přehledu nejsou žádné díly.</string>
+    <string name="history_this_week">Tento týden</string>
+    <string name="history_undated">Bez data</string>
+    <string name="edit_watch_date">Upravit datum zhlédnutí</string>
+    <string name="watch_date">Datum zhlédnutí</string>
+    <string name="watch_date_hint">Pokud datum neznáte, pole nechte prázdné.</string>
+    <string name="watch_date_invalid">Zadejte dnešní nebo dřívější platné datum ve formátu RRRR-MM-DD.</string>
 </resources>

@@ -145,4 +145,25 @@
     <string name="premiere_every_episode">모든 회차</string>
     <string name="premiere_season_only">시즌 첫 회차</string>
     <string name="premiere_muted">끄기</string>
+    <string name="new_episodes">새로 볼 회차</string>
+    <string name="new_episodes_empty">아직 보지 않은 방영 회차가 없습니다.</string>
+    <string name="newest_first">최신순</string>
+    <string name="oldest_first">오래된 순</string>
+    <string name="spoiler_free">스포일러 방지 모드</string>
+    <string name="spoiler_free_hint">앱, 위젯 및 알림에서 시청하지 않은 회차의 제목과 줄거리를 숨깁니다.</string>
+    <string name="hide_episode_details">회차 세부정보 숨기기</string>
+    <string name="show_episode_details">회차 세부정보 표시</string>
+    <string name="reveal_episode_details">세부정보 보기</string>
+    <string name="continue_episode_hidden">다음 회차 · %1$s</string>
+    <string name="following_paused">일시 중지됨</string>
+    <string name="pause_series">시리즈 일시 중지</string>
+    <string name="resume_series">시청 재개</string>
+    <string name="watch_history">시청 기록</string>
+    <string name="watch_history_empty">이 보기에 표시할 회차가 없습니다.</string>
+    <string name="history_this_week">이번 주</string>
+    <string name="history_undated">날짜 없음</string>
+    <string name="edit_watch_date">시청 날짜 수정</string>
+    <string name="watch_date">시청 날짜</string>
+    <string name="watch_date_hint">날짜를 모르면 비워 두세요.</string>
+    <string name="watch_date_invalid">오늘 또는 이전의 유효한 날짜를 YYYY-MM-DD 형식으로 입력하세요.</string>
 </resources>

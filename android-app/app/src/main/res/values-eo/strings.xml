@@ -147,4 +147,25 @@
     <string name="premiere_every_episode">Ĉiu epizodo</string>
     <string name="premiere_season_only">Sezonaj premieroj</string>
     <string name="premiere_muted">Malŝaltita</string>
+    <string name="new_episodes">Novaj epizodoj por spekti</string>
+    <string name="new_episodes_empty">Neniu jam elsendita epizodo por spekti.</string>
+    <string name="newest_first">Plej novaj unue</string>
+    <string name="oldest_first">Plej malnovaj unue</string>
+    <string name="spoiler_free">Reĝimo sen intrigmalkovroj</string>
+    <string name="spoiler_free_hint">Kaŝi la titolojn kaj resumojn de nespektitaj epizodoj en la apo, fenestraĵo kaj sciigoj.</string>
+    <string name="hide_episode_details">Kaŝi detalojn de epizodoj</string>
+    <string name="show_episode_details">Montri detalojn de epizodoj</string>
+    <string name="reveal_episode_details">Malkaŝi detalojn</string>
+    <string name="continue_episode_hidden">Sekva epizodo · %1$s</string>
+    <string name="following_paused">Paŭzigitaj</string>
+    <string name="pause_series">Paŭzigi serion</string>
+    <string name="resume_series">Repreni spektadon</string>
+    <string name="watch_history">Spektada historio</string>
+    <string name="watch_history_empty">Neniu epizodo en ĉi tiu vido.</string>
+    <string name="history_this_week">Ĉi-semajne</string>
+    <string name="history_undated">Sen dato</string>
+    <string name="edit_watch_date">Redakti spektodaton</string>
+    <string name="watch_date">Spektodato</string>
+    <string name="watch_date_hint">Lasu malplena se la dato estas nekonata.</string>
+    <string name="watch_date_invalid">Enigu validan daton en la formo JJJJ-MM-TT, hodiaŭ aŭ pli frue.</string>
 </resources>

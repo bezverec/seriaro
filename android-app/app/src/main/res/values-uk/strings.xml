@@ -151,4 +151,25 @@
     <string name="premiere_every_episode">Кожен епізод</string>
     <string name="premiere_season_only">Прем’єри сезонів</string>
     <string name="premiere_muted">Вимкнено</string>
+    <string name="new_episodes">Нові епізоди до перегляду</string>
+    <string name="new_episodes_empty">Немає випущених епізодів до перегляду.</string>
+    <string name="newest_first">Спочатку новіші</string>
+    <string name="oldest_first">Спочатку старіші</string>
+    <string name="spoiler_free">Режим без спойлерів</string>
+    <string name="spoiler_free_hint">Приховує назви й описи непереглянутих епізодів у застосунку, віджеті та сповіщеннях.</string>
+    <string name="hide_episode_details">Приховати подробиці епізодів</string>
+    <string name="show_episode_details">Показувати подробиці епізодів</string>
+    <string name="reveal_episode_details">Розкрити подробиці</string>
+    <string name="continue_episode_hidden">Наступний епізод · %1$s</string>
+    <string name="following_paused">На паузі</string>
+    <string name="pause_series">Призупинити серіал</string>
+    <string name="resume_series">Продовжити стежити</string>
+    <string name="watch_history">Історія переглядів</string>
+    <string name="watch_history_empty">У цьому списку немає епізодів.</string>
+    <string name="history_this_week">Цього тижня</string>
+    <string name="history_undated">Без дати</string>
+    <string name="edit_watch_date">Змінити дату перегляду</string>
+    <string name="watch_date">Дата перегляду</string>
+    <string name="watch_date_hint">Залиште поле порожнім, якщо дата невідома.</string>
+    <string name="watch_date_invalid">Введіть сьогоднішню або ранішу дійсну дату у форматі РРРР-ММ-ДД.</string>
 </resources>

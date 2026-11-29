@@ -155,4 +155,27 @@
     <string name="premiere_season_only">Season premieres</string>
     <string name="premiere_muted">Off</string>
     <string name="continue_widget_episode" translatable="false">%1$s\n%2$s · %3$s</string>
+    <string name="new_episodes">New episodes to watch</string>
+    <string name="new_episodes_empty">No aired episodes to watch.</string>
+    <string name="newest_first">Newest first</string>
+    <string name="oldest_first">Oldest first</string>
+    <string name="spoiler_free">Spoiler-free mode</string>
+    <string name="spoiler_free_hint">Hide the titles and summaries of unwatched episodes in the app, widget and notifications.</string>
+    <string name="hide_episode_details">Hide episode details</string>
+    <string name="show_episode_details">Show episode details</string>
+    <string name="reveal_episode_details">Reveal details</string>
+    <string name="continue_episode_hidden">Next episode · %1$s</string>
+    <string name="following_paused">Paused</string>
+    <string name="pause_series">Pause series</string>
+    <string name="resume_series">Resume series</string>
+    <string name="watch_history">Watch history</string>
+    <string name="watch_history_empty">No episodes in this view.</string>
+    <string name="history_this_week">This week</string>
+    <string name="history_undated">No date</string>
+    <string name="edit_watch_date">Edit watch date</string>
+    <string name="watch_date">Watch date</string>
+    <string name="watch_date_hint">Leave blank if the date is unknown.</string>
+    <string name="watch_date_invalid">Enter a valid date in YYYY-MM-DD format, today or earlier.</string>
+    <string name="continue_widget_episode_hidden" translatable="false">%1$s · %2$s</string>
+    <string name="watch_date_format" translatable="false">YYYY-MM-DD</string>
 </resources>

@@ -77,11 +77,16 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
             val key = EpisodeKey(episode.seriesId, episode.season, episode.number)
             val launch = PendingIntent.getActivity(app, 0, episodeIntent(app, key), PendingIntent.FLAG_IMMUTABLE)
             val code = context.getString(R.string.episode_code, episode.season.toInt(), episode.number.toInt())
-            val episodeName = episode.name.ifBlank { context.getString(R.string.untitled_episode) }
+            val episodeText = if (settings.spoilerFree) {
+                code
+            } else {
+                val title = episode.name.ifBlank { context.getString(R.string.untitled_episode) }
+                context.getString(R.string.notification_episode, code, title)
+            }
             val notification = Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_premiere)
                 .setContentTitle(context.getString(R.string.notification_title, premiere.seriesName))
-                .setContentText(context.getString(R.string.notification_episode, code, episodeName))
+                .setContentText(episodeText)
                 .setContentIntent(launch)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
@@ -115,6 +120,12 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
             val manager = app.getSystemService(NotificationManager::class.java)
             manager.activeNotifications
                 .filter { it.tag?.split('-')?.getOrNull(3)?.toUIntOrNull() == id }
+                .forEach { manager.cancel(it.tag, it.id) }
+        }
+
+        fun clearPostedPremieres(app: TrackerApplication) {
+            val manager = app.getSystemService(NotificationManager::class.java)
+            manager.activeNotifications.filter { it.notification.channelId == CHANNEL_ID }
                 .forEach { manager.cancel(it.tag, it.id) }
         }
 

@@ -8,13 +8,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::tvmaze::{catalog_url, clean_poster_url, is_tvmaze, CREDIT, ID_NAMESPACE};
 use crate::{
-    validated_settings, Catalog, CoreError, Dashboard, Episode, EpisodeKey, EpisodeState,
-    NextEpisode, Premiere, PremierePolicy, Result, Series, SeriesProgress, Settings,
+    parse_date, validated_settings, Catalog, CoreError, Dashboard, Episode, EpisodeKey,
+    EpisodeState, NextEpisode, Premiere, PremierePolicy, Result, Series, SeriesProgress, Settings,
+    WatchHistoryEntry,
 };
 
 pub(crate) const MAX_BACKUP_BYTES: usize = 32 * 1024 * 1024;
 const SCHEMA_VERSION: u32 = 1;
-const DB_VERSION: u32 = 3;
+const DB_VERSION: u32 = 4;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL);
@@ -62,12 +63,22 @@ struct Backup {
     catalog_attribution: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     premiere_preferences: Vec<PremierePreference>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    paused_series: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    watched_dates: Vec<WatchedDate>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct PremierePreference {
     series_id: u32,
     policy: PremierePolicy,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WatchedDate {
+    key: EpisodeKey,
+    date: String,
 }
 
 #[derive(Deserialize)]
@@ -103,7 +114,7 @@ impl Store {
             "SELECT f.id, f.name, f.overview, f.first_air_date, f.poster_url, f.archived,
                     (SELECT COUNT(*) FROM watched w JOIN episodes USING (series_id, season, number)
                      WHERE w.series_id = f.id),
-                    (SELECT COUNT(*) FROM episodes e WHERE e.series_id = f.id), f.premiere_policy
+                    (SELECT COUNT(*) FROM episodes e WHERE e.series_id = f.id), f.premiere_policy, f.paused
              FROM following f ORDER BY f.name COLLATE NOCASE, f.id",
         )?;
         let following = stmt
@@ -114,6 +125,7 @@ impl Store {
                     watched_count: row.get(6)?,
                     episode_count: row.get(7)?,
                     premiere_policy: read_premiere_policy(row, 8)?,
+                    paused: row.get(9)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -127,6 +139,69 @@ impl Store {
 
     pub(crate) fn continue_watching(&self, today: &str, limit: u32) -> Result<Vec<NextEpisode>> {
         read_next_episodes(&*self.lock()?, today, limit)
+    }
+
+    pub(crate) fn new_episodes(&self, today: &str, newest_first: bool) -> Result<Vec<NextEpisode>> {
+        let conn = self.lock()?;
+        let direction = if newest_first { "DESC" } else { "ASC" };
+        let mut stmt = conn.prepare(&format!(
+            "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, f.name
+             FROM episodes e JOIN following f ON f.id = e.series_id {WATCHED_JOIN}
+             WHERE e.air_date < ? AND f.archived = 0 AND f.paused = 0 AND w.series_id IS NULL
+             ORDER BY e.air_date {direction}, f.name COLLATE NOCASE, f.id, e.season, e.number",
+        ))?;
+        let results = stmt
+            .query_map([today], |row| {
+                Ok(NextEpisode {
+                    episode: read_episode(row)?,
+                    series_name: row.get(6)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(results)
+    }
+
+    pub(crate) fn watch_history(
+        &self,
+        since: Option<&str>,
+        today: &str,
+        undated: bool,
+    ) -> Result<Vec<WatchHistoryEntry>> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT w.series_id, w.season, w.number, f.name, COALESCE(e.name, ''), w.watched_on
+             FROM watched w JOIN following f ON f.id = w.series_id
+             LEFT JOIN episodes e USING (series_id, season, number)
+             WHERE (?1 AND w.watched_on IS NULL)
+                OR (NOT ?1 AND (?2 IS NULL OR w.watched_on BETWEEN ?2 AND ?3))
+             ORDER BY w.watched_on DESC, f.name COLLATE NOCASE, f.id, w.season, w.number",
+        )?;
+        let results = stmt
+            .query_map(params![undated, since, today], |row| {
+                Ok(WatchHistoryEntry {
+                    key: EpisodeKey {
+                        series_id: row.get(0)?,
+                        season: row.get(1)?,
+                        number: row.get(2)?,
+                    },
+                    series_name: row.get(3)?,
+                    episode_name: row.get(4)?,
+                    watched_on: row.get(5)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(results)
+    }
+
+    pub(crate) fn update_watch_date(&self, key: &EpisodeKey, date: Option<&str>) -> Result<()> {
+        let updated = self.lock()?.execute(
+            "UPDATE watched SET watched_on = ? WHERE series_id = ? AND season = ? AND number = ?",
+            params![date, key.series_id, key.season, key.number],
+        )?;
+        if updated == 0 {
+            return Err(CoreError::InvalidItem);
+        }
+        Ok(())
     }
 
     pub(crate) fn save_catalog(&self, catalog: &Catalog, today: &str, follow: bool) -> Result<()> {
@@ -173,11 +248,25 @@ impl Store {
         if !exists {
             return Err(CoreError::InvalidItem);
         }
+        let target_exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM following WHERE id = ?)",
+            [catalog.series.id],
+            |row| row.get(0),
+        )?;
         replace_catalog(&tx, catalog, Some(today))?;
         let ids = params![catalog.series.id, legacy_id];
+        if !target_exists {
+            tx.execute(
+                "UPDATE following SET paused = (SELECT paused FROM following WHERE id = ?2)
+                 WHERE id = ?1",
+                ids,
+            )?;
+        }
         tx.execute(
-            "INSERT OR IGNORE INTO watched(series_id, season, number)
-             SELECT ?, season, number FROM watched WHERE series_id = ?",
+            "INSERT INTO watched(series_id, season, number, watched_on)
+             SELECT ?, season, number, watched_on FROM watched WHERE series_id = ?
+             ON CONFLICT(series_id, season, number) DO UPDATE SET
+                 watched_on = COALESCE(watched.watched_on, excluded.watched_on)",
             ids,
         )?;
         tx.execute(
@@ -186,7 +275,7 @@ impl Store {
             ids,
         )?;
         tx.execute(
-            "UPDATE following SET archived = 1
+            "UPDATE following SET archived = 1, paused = 0
              WHERE id = ? AND EXISTS(SELECT 1 FROM following WHERE id = ? AND archived = 1)",
             ids,
         )?;
@@ -211,7 +300,12 @@ impl Store {
         read_episodes(&conn, id)
     }
 
-    pub(crate) fn set_watched(&self, key: &EpisodeKey, watched: bool) -> Result<()> {
+    pub(crate) fn set_watched(
+        &self,
+        key: &EpisodeKey,
+        watched: bool,
+        date: Option<&str>,
+    ) -> Result<()> {
         let conn = self.lock()?;
         let identity = params![key.series_id, key.season, key.number];
         if watched {
@@ -228,8 +322,9 @@ impl Store {
                 return Err(CoreError::InvalidItem);
             }
             conn.execute(
-                "INSERT OR IGNORE INTO watched(series_id, season, number) VALUES (?, ?, ?)",
-                identity,
+                "INSERT OR IGNORE INTO watched(series_id, season, number, watched_on)
+                 VALUES (?, ?, ?, ?)",
+                params![key.series_id, key.season, key.number, date],
             )?;
         } else {
             conn.execute(
@@ -240,17 +335,21 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn mark_episode_watched(&self, key: &EpisodeKey) -> Result<bool> {
+    pub(crate) fn mark_episode_watched(
+        &self,
+        key: &EpisodeKey,
+        date: Option<&str>,
+    ) -> Result<bool> {
         let changed = self.lock()?.execute(
-            "INSERT OR IGNORE INTO watched(series_id, season, number)
-             SELECT series_id, season, number FROM episodes
-             WHERE series_id = ? AND season = ? AND number = ?",
-            params![key.series_id, key.season, key.number],
+            "INSERT OR IGNORE INTO watched(series_id, season, number, watched_on)
+             SELECT series_id, season, number, ?4 FROM episodes
+             WHERE series_id = ?1 AND season = ?2 AND number = ?3",
+            params![key.series_id, key.season, key.number, date],
         )?;
         Ok(changed > 0)
     }
 
-    pub(crate) fn mark_watched_through(&self, key: &EpisodeKey) -> Result<()> {
+    pub(crate) fn mark_watched_through(&self, key: &EpisodeKey, date: Option<&str>) -> Result<()> {
         let conn = self.lock()?;
         let identity = params![key.series_id, key.season, key.number];
         let exists: bool = conn.query_row(
@@ -262,11 +361,11 @@ impl Store {
             return Err(CoreError::InvalidItem);
         }
         conn.execute(
-            "INSERT OR IGNORE INTO watched(series_id, season, number)
-             SELECT series_id, season, number FROM episodes
+            "INSERT OR IGNORE INTO watched(series_id, season, number, watched_on)
+             SELECT series_id, season, number, ?4 FROM episodes
              WHERE series_id = ?1 AND (season = 0) = (?2 = 0)
                AND (season < ?2 OR (season = ?2 AND number <= ?3))",
-            identity,
+            params![key.series_id, key.season, key.number, date],
         )?;
         Ok(())
     }
@@ -275,12 +374,17 @@ impl Store {
         write_premiere_policy(&*self.lock()?, id, policy)
     }
 
-    pub(crate) fn mark_episodes_watched(&self, id: u32, season: Option<u32>) -> Result<()> {
+    pub(crate) fn mark_episodes_watched(
+        &self,
+        id: u32,
+        season: Option<u32>,
+        date: Option<&str>,
+    ) -> Result<()> {
         self.lock()?.execute(
-            "INSERT OR IGNORE INTO watched(series_id, season, number)
-             SELECT series_id, season, number FROM episodes
+            "INSERT OR IGNORE INTO watched(series_id, season, number, watched_on)
+             SELECT series_id, season, number, ?3 FROM episodes
              WHERE series_id = ?1 AND (?2 IS NULL OR season = ?2)",
-            params![id, season],
+            params![id, season, date],
         )?;
         Ok(())
     }
@@ -303,9 +407,20 @@ impl Store {
         Ok(seasons)
     }
 
+    pub(crate) fn set_paused(&self, id: u32, paused: bool) -> Result<()> {
+        let updated = self.lock()?.execute(
+            "UPDATE following SET paused = ? WHERE id = ? AND archived = 0",
+            params![paused, id],
+        )?;
+        if updated == 0 {
+            return Err(CoreError::InvalidItem);
+        }
+        Ok(())
+    }
+
     pub(crate) fn set_archived(&self, id: u32, archived: bool) -> Result<()> {
         let updated = self.lock()?.execute(
-            "UPDATE following SET archived = ?1 WHERE id = ?2
+            "UPDATE following SET archived = ?1, paused = 0 WHERE id = ?2
              AND (?1 = 0 OR archived = 1 OR (
                 EXISTS(SELECT 1 FROM episodes WHERE series_id = ?2)
                 AND NOT EXISTS(
@@ -364,7 +479,7 @@ impl Store {
     pub(crate) fn export_backup(&self) -> Result<Vec<u8>> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT id, name, overview, first_air_date, poster_url, archived, premiere_policy
+            "SELECT id, name, overview, first_air_date, poster_url, archived, premiere_policy, paused
              FROM following ORDER BY id",
         )?;
         let series = stmt
@@ -373,21 +488,26 @@ impl Store {
                     read_series(row)?,
                     row.get(5)?,
                     read_premiere_policy(row, 6)?,
+                    row.get::<_, bool>(7)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let premiere_preferences = series
             .iter()
-            .filter_map(|(series, _, policy)| {
+            .filter_map(|(series, _, policy, _)| {
                 (*policy != PremierePolicy::EveryEpisode).then_some(PremierePreference {
                     series_id: series.id,
                     policy: *policy,
                 })
             })
             .collect();
+        let paused_series = series
+            .iter()
+            .filter_map(|(series, _, _, paused)| paused.then_some(series.id))
+            .collect();
         let following = series
             .into_iter()
-            .map(|(series, archived, _)| {
+            .map(|(series, archived, _, _)| {
                 let episodes = read_episodes(&conn, series.id)?
                     .into_iter()
                     .map(|state| state.episode)
@@ -400,17 +520,25 @@ impl Store {
             })
             .collect::<Result<Vec<_>>>()?;
         let mut stmt = conn.prepare(
-            "SELECT series_id, season, number FROM watched ORDER BY series_id, season, number",
+            "SELECT series_id, season, number, watched_on FROM watched ORDER BY series_id, season, number",
         )?;
-        let watched = stmt
-            .query_map([], |row| {
-                Ok(EpisodeKey {
-                    series_id: row.get(0)?,
-                    season: row.get(1)?,
-                    number: row.get(2)?,
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
+        let mut watched = Vec::new();
+        let mut watched_dates = Vec::new();
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let key = EpisodeKey {
+                series_id: row.get(0)?,
+                season: row.get(1)?,
+                number: row.get(2)?,
+            };
+            if let Some(date) = row.get(3)? {
+                watched_dates.push(WatchedDate {
+                    key: key.clone(),
+                    date,
+                });
+            }
+            watched.push(key);
+        }
         let catalog_attribution = following
             .iter()
             .any(|item: &Catalog| is_tvmaze(item.series.id))
@@ -422,6 +550,8 @@ impl Store {
             settings: read_settings(&conn)?,
             catalog_attribution,
             premiere_preferences,
+            paused_series,
+            watched_dates,
         };
         let bytes = serde_json::to_vec_pretty(&backup).map_err(|_| CoreError::InvalidBackup)?;
         if bytes.len() > MAX_BACKUP_BYTES {
@@ -443,11 +573,13 @@ impl Store {
             .into_iter()
             .map(|preference| (preference.series_id, preference.policy))
             .collect();
+        let paused_series: HashSet<_> = backup.paused_series.into_iter().collect();
         for catalog in backup.following {
             let id = catalog.series.id;
             let policy = preferences.get(&id);
+            let paused = paused_series.contains(&id);
             let keep_local = merge
-                && policy.is_some()
+                && (policy.is_some() || paused)
                 && tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM following WHERE id = ?)",
                     [id],
@@ -461,11 +593,21 @@ impl Store {
             if let Some(&policy) = policy.filter(|_| !keep_local) {
                 write_premiere_policy(&tx, id, policy)?;
             }
+            if paused && !keep_local {
+                tx.execute("UPDATE following SET paused = 1 WHERE id = ?", [id])?;
+            }
         }
+        let dates: HashMap<_, _> = backup
+            .watched_dates
+            .into_iter()
+            .map(|entry| (entry.key, entry.date))
+            .collect();
         for key in backup.watched {
             tx.execute(
-                "INSERT OR IGNORE INTO watched(series_id, season, number) VALUES (?, ?, ?)",
-                params![key.series_id, key.season, key.number],
+                "INSERT INTO watched(series_id, season, number, watched_on) VALUES (?, ?, ?, ?)
+                 ON CONFLICT(series_id, season, number) DO UPDATE SET
+                     watched_on = COALESCE(watched.watched_on, excluded.watched_on)",
+                params![key.series_id, key.season, key.number, dates.get(&key)],
             )?;
         }
         tx.commit()?;
@@ -479,7 +621,7 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     match version {
         DB_VERSION => return Ok(()),
         0 => tx.execute_batch(SCHEMA_V1)?,
-        1 | 2 => {}
+        1..=3 => {}
         _ => return Err(CoreError::DatabaseVersion),
     }
     if version < 2 {
@@ -488,9 +630,15 @@ fn migrate(conn: &mut Connection) -> Result<()> {
              ALTER TABLE following ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1));",
         )?;
     }
+    if version < 3 {
+        tx.execute_batch(
+            "ALTER TABLE following ADD COLUMN premiere_policy INTEGER NOT NULL DEFAULT 0
+             CHECK (premiere_policy IN (0, 1, 2));",
+        )?;
+    }
     tx.execute_batch(
-        "ALTER TABLE following ADD COLUMN premiere_policy INTEGER NOT NULL DEFAULT 0
-         CHECK (premiere_policy IN (0, 1, 2));",
+        "ALTER TABLE following ADD COLUMN paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1));
+         ALTER TABLE watched ADD COLUMN watched_on TEXT;",
     )?;
     tx.pragma_update(None, "user_version", DB_VERSION)?;
     tx.commit()?;
@@ -575,7 +723,7 @@ fn read_next_episodes(conn: &Connection, today: &str, limit: u32) -> Result<Vec<
                )
              ORDER BY candidate.season, candidate.number LIMIT 1
          )
-         WHERE f.archived = 0 AND EXISTS (
+         WHERE f.archived = 0 AND f.paused = 0 AND EXISTS (
              SELECT 1 FROM watched w JOIN episodes known USING (series_id, season, number)
              WHERE w.series_id = f.id AND w.season > 0
          )
@@ -730,6 +878,29 @@ fn decode_backup(data: &[u8]) -> Result<Backup> {
     }) {
         return Err(CoreError::InvalidBackup);
     }
+    let mut paused_ids = HashSet::new();
+    let eligible_ids: HashSet<_> = backup
+        .following
+        .iter()
+        .filter(|catalog| !catalog.archived)
+        .map(|catalog| catalog.series.id)
+        .collect();
+    if backup
+        .paused_series
+        .iter()
+        .any(|id| !eligible_ids.contains(id) || !paused_ids.insert(id))
+    {
+        return Err(CoreError::InvalidBackup);
+    }
+    let watched: HashSet<_> = backup.watched.iter().collect();
+    let mut dated = HashSet::new();
+    if backup.watched_dates.iter().any(|entry| {
+        parse_date(&entry.date).is_err()
+            || !watched.contains(&entry.key)
+            || !dated.insert(&entry.key)
+    }) {
+        return Err(CoreError::InvalidBackup);
+    }
     Ok(backup)
 }
 
@@ -765,6 +936,144 @@ mod tests {
             }],
             archived: false,
         }
+    }
+
+    #[test]
+    fn queue_sorts_all_eligible_episodes_and_respects_pause() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        let mut first = catalog(1);
+        let mut second = catalog(2);
+        first.episodes[0].air_date = Some("2026-11-17".into());
+        second.episodes[0].air_date = Some("2026-11-19".into());
+        for (number, date) in [
+            (2, Some("2026-11-18")),
+            (3, Some("2026-11-20")),
+            (4, Some(TODAY)),
+            (5, None),
+        ] {
+            first.episodes.push(Episode {
+                number,
+                air_date: date.map(str::to_owned),
+                ..first.episodes[0].clone()
+            });
+        }
+        store.save_catalog(&first, TODAY, true)?;
+        store.save_catalog(&second, TODAY, true)?;
+        store.set_watched(&KEY, true, Some(TODAY))?;
+
+        let keys = |newest_first| -> Result<Vec<(u32, u32)>> {
+            Ok(store
+                .new_episodes(TODAY, newest_first)?
+                .into_iter()
+                .map(|item| (item.episode.series_id, item.episode.number))
+                .collect())
+        };
+        assert_eq!(keys(true)?, vec![(1, 3), (2, 1), (1, 2)]);
+        assert_eq!(keys(false)?, vec![(1, 2), (2, 1), (1, 3)]);
+        assert_eq!(store.continue_watching(TODAY, 3)?.len(), 1);
+
+        store.set_paused(1, true)?;
+        assert_eq!(keys(true)?, vec![(2, 1)]);
+        assert!(store.continue_watching(TODAY, 3)?.is_empty());
+        let following = store.dashboard(TODAY, TODAY)?.following;
+        let paused = crate::filter_following(
+            following.clone(),
+            String::new(),
+            crate::FollowingFilter::Paused,
+        );
+        assert_eq!(paused.len(), 1);
+        assert_eq!(paused[0].watched_count, 1);
+        let active =
+            crate::filter_following(following, String::new(), crate::FollowingFilter::Active);
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].series.id, 2);
+
+        let backup = store.export_backup()?;
+        let restored = Store::open(":memory:".into())?;
+        restored.import_backup(&backup, false)?;
+        assert!(restored.dashboard(TODAY, TODAY)?.following[0].paused);
+        store.set_paused(1, false)?;
+        store.import_backup(&backup, true)?;
+        assert!(!store.dashboard(TODAY, TODAY)?.following[0].paused);
+        assert_eq!(keys(true)?, vec![(1, 3), (2, 1), (1, 2)]);
+        assert!(store.episodes(1)?[0].watched);
+        Ok(())
+    }
+
+    #[test]
+    fn watch_dates_survive_bulk_marking_correction_and_backup_merge() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        let mut show = catalog(1);
+        for (season, number) in [(1, 2), (1, 3), (2, 1), (3, 1)] {
+            show.episodes.push(Episode {
+                season,
+                number,
+                ..show.episodes[0].clone()
+            });
+        }
+        store.save_catalog(&show, TODAY, true)?;
+        let second = EpisodeKey { number: 2, ..KEY };
+        let third = EpisodeKey { number: 3, ..KEY };
+        let later_season = EpisodeKey { season: 2, ..KEY };
+        let last_season = EpisodeKey { season: 3, ..KEY };
+        store.set_watched(&KEY, true, None)?;
+        assert!(store.mark_episode_watched(&second, Some("2026-11-14"))?);
+        store.mark_watched_through(&third, Some("2026-11-19"))?;
+        store.mark_episodes_watched(1, Some(2), Some(TODAY))?;
+        store.mark_episodes_watched(1, None, Some(TODAY))?;
+
+        let history = store.watch_history(Some("2026-11-16"), TODAY, false)?;
+        assert_eq!(history[0].key, later_season);
+        assert_eq!(history[1].key, last_season);
+        assert_eq!(history[2].key, third);
+        assert_eq!(history.len(), 3);
+        let undated = store.watch_history(None, TODAY, true)?;
+        assert_eq!(undated.len(), 1);
+        assert_eq!(undated[0].key, KEY);
+        assert_eq!(store.watch_history(None, TODAY, false)?.len(), 5);
+
+        store.update_watch_date(&KEY, Some("2026-11-18"))?;
+        let backup = store.export_backup()?;
+        let restored = Store::open(":memory:".into())?;
+        restored.import_backup(&backup, false)?;
+        assert_eq!(restored.export_backup()?, backup);
+        restored.update_watch_date(&KEY, Some("2026-11-17"))?;
+        restored.update_watch_date(&second, None)?;
+        restored.import_backup(&backup, true)?;
+        let history = restored.watch_history(None, TODAY, false)?;
+        assert!(history.iter().any(|entry| {
+            entry.key == KEY && entry.watched_on.as_deref() == Some("2026-11-17")
+        }));
+        assert!(history.iter().any(|entry| {
+            entry.key == second && entry.watched_on.as_deref() == Some("2026-11-14")
+        }));
+        restored.set_watched(&third, false, None)?;
+        restored.mark_episodes_unwatched(1, Some(2))?;
+        assert_eq!(restored.watch_history(None, TODAY, false)?.len(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn migration_from_v3_keeps_undated_history_and_notification_preferences() -> Result<()> {
+        let mut conn = Connection::open_in_memory()?;
+        conn.execute_batch(SCHEMA_V1)?;
+        conn.execute_batch(
+            "ALTER TABLE following ADD COLUMN poster_url TEXT;
+             ALTER TABLE following ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE following ADD COLUMN premiere_policy INTEGER NOT NULL DEFAULT 0;
+             INSERT INTO following (id, name, overview, premiere_policy) VALUES (1, 'Example', '', 2);
+             INSERT INTO watched(series_id, season, number) VALUES (1, 1, 1);",
+        )?;
+        conn.pragma_update(None, "user_version", 3)?;
+        migrate(&mut conn)?;
+        let store = Store(Mutex::new(conn));
+        let following = store.dashboard(TODAY, TODAY)?.following;
+        assert!(!following[0].paused);
+        assert_eq!(following[0].premiere_policy, PremierePolicy::Muted);
+        let undated = store.watch_history(None, TODAY, true)?;
+        assert_eq!(undated[0].key, KEY);
+        assert_eq!(undated[0].watched_on, None);
+        Ok(())
     }
 
     #[test]
@@ -816,14 +1125,14 @@ mod tests {
             store.set_archived(1, true),
             Err(CoreError::IncompleteSeries)
         );
-        store.set_watched(&KEY, true)?;
+        store.set_watched(&KEY, true, None)?;
         let entries = store.dashboard(TODAY, TODAY)?.following;
         assert_eq!(
             filter_following(entries, "sErIeS 1".into(), FollowingFilter::InProgress).len(),
             1
         );
-        store.mark_episodes_watched(1, None)?;
-        store.mark_episodes_watched(1, None)?;
+        store.mark_episodes_watched(1, None, None)?;
+        store.mark_episodes_watched(1, None, None)?;
         assert!(store.episodes(1)?.iter().all(|state| state.watched));
         assert!(!store.episodes(2)?[0].watched);
         store.set_archived(1, true)?;
@@ -862,10 +1171,10 @@ mod tests {
         store.save_catalog(&show, TODAY, true)?;
         store.save_catalog(&catalog(2), TODAY, true)?;
 
-        store.mark_episodes_watched(1, Some(0))?;
-        store.mark_episodes_watched(1, Some(0))?;
-        store.mark_episodes_watched(1, Some(2))?;
-        store.mark_episodes_watched(1, Some(99))?;
+        store.mark_episodes_watched(1, Some(0), None)?;
+        store.mark_episodes_watched(1, Some(0), None)?;
+        store.mark_episodes_watched(1, Some(2), None)?;
+        store.mark_episodes_watched(1, Some(99), None)?;
         for entry in store.episodes(1)? {
             assert_eq!(entry.watched, matches!(entry.episode.season, 0 | 2));
         }
@@ -893,8 +1202,8 @@ mod tests {
         });
         store.save_catalog(&show, TODAY, true)?;
         store.save_catalog(&catalog(2), TODAY, true)?;
-        store.mark_episodes_watched(1, None)?;
-        store.mark_episodes_watched(2, None)?;
+        store.mark_episodes_watched(1, None, None)?;
+        store.mark_episodes_watched(2, None, None)?;
         store.set_archived(1, true)?;
 
         show.episodes.retain(|episode| episode.season == 1);
@@ -968,27 +1277,27 @@ mod tests {
         }
         store.save_catalog(&show, TODAY, true)?;
         assert!(store.continue_watching(TODAY, 3)?.is_empty());
-        store.set_watched(&KEY, true)?;
+        store.set_watched(&KEY, true, None)?;
         let next = store.dashboard(TODAY, TODAY)?.continue_watching;
         assert_eq!(next[0].episode.number, 4);
         let fourth = EpisodeKey { number: 4, ..KEY };
-        assert!(store.mark_episode_watched(&fourth)?);
-        assert!(!store.mark_episode_watched(&fourth)?);
+        assert!(store.mark_episode_watched(&fourth, None)?);
+        assert!(!store.mark_episode_watched(&fourth, None)?);
         assert_eq!(store.continue_watching(TODAY, 1)?[0].episode.season, 2);
-        store.set_watched(&fourth, false)?;
+        store.set_watched(&fourth, false, None)?;
         assert_eq!(store.continue_watching(TODAY, 1)?[0].episode.number, 4);
 
         store.save_catalog(&catalog(2), TODAY, true)?;
         let last = EpisodeKey { season: 2, ..KEY };
-        store.mark_watched_through(&last)?;
-        store.mark_watched_through(&last)?;
+        store.mark_watched_through(&last, None)?;
+        store.mark_watched_through(&last, None)?;
         assert!(store.episodes(1)?.iter().all(|entry| {
             let episode = &entry.episode;
             entry.watched == (episode.season > 0 && (episode.season, episode.number) <= (2, 1))
         }));
         assert!(!store.episodes(2)?[0].watched);
         assert_eq!(
-            store.mark_watched_through(&EpisodeKey { number: 99, ..KEY }),
+            store.mark_watched_through(&EpisodeKey { number: 99, ..KEY }, None),
             Err(CoreError::InvalidItem)
         );
         Ok(())
@@ -1035,10 +1344,10 @@ mod tests {
         assert!(store
             .premieres("2026-11-22", "2026-11-22", true)?
             .is_empty());
-        store.set_watched(&KEY, true)?;
+        store.set_watched(&KEY, true, None)?;
         assert!(store.premieres(TODAY, TODAY, true)?.is_empty());
         assert!(store.dashboard(TODAY, TODAY)?.upcoming[0].watched);
-        store.set_watched(&KEY, false)?;
+        store.set_watched(&KEY, false, None)?;
         store.mark_notified(&KEY, TODAY)?;
         store.mark_notified(&KEY, TODAY)?;
         assert!(store.premieres(TODAY, TODAY, true)?.is_empty());
@@ -1051,7 +1360,7 @@ mod tests {
         let store = Store::open(":memory:".into())?;
         let mut data = catalog(1);
         store.save_catalog(&data, TODAY, true)?;
-        store.set_watched(&KEY, true)?;
+        store.set_watched(&KEY, true, None)?;
         assert!(store.due(TODAY)?.is_empty());
         assert!(store.due("2026-11-22")?.is_empty());
         let episode = data.episodes.remove(0);
@@ -1075,8 +1384,8 @@ mod tests {
         second.number = 2;
         legacy.episodes.push(second);
         store.save_catalog(&legacy, TODAY, true)?;
-        store.set_watched(&KEY, true)?;
-        store.set_watched(&EpisodeKey { number: 2, ..KEY }, true)?;
+        store.set_watched(&KEY, true, None)?;
+        store.set_watched(&EpisodeKey { number: 2, ..KEY }, true, None)?;
         store.mark_notified(&KEY, TODAY)?;
         assert!(store.due("2026-11-22")?.is_empty());
 
@@ -1131,7 +1440,7 @@ mod tests {
     fn backup_round_trip_merge_replace_and_validation_are_atomic() -> Result<()> {
         let source = Store::open(":memory:".into())?;
         source.save_catalog(&catalog(1), TODAY, true)?;
-        source.set_watched(&KEY, true)?;
+        source.set_watched(&KEY, true, None)?;
         let settings = Settings {
             language: Language::Cs,
             theme: ThemeSettings {
@@ -1140,6 +1449,7 @@ mod tests {
             },
             navigation_order: crate::DEFAULT_NAVIGATION_ORDER.into_iter().rev().collect(),
             notifications_enabled: false,
+            spoiler_free: true,
         };
         source.set_settings(&settings)?;
         let backup = source.export_backup()?;
