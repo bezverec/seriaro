@@ -61,18 +61,24 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
+import org.seriaro.core.EpisodeKey
 import org.seriaro.core.FollowingFilter
 import org.seriaro.core.Language
 import org.seriaro.core.NavigationTab
+import org.seriaro.core.PremierePolicy
 import org.seriaro.core.Series
 import org.seriaro.core.ThemeMode
 import org.seriaro.core.ThemeSettings
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<TrackerViewModel>()
+    private var episodeLink by mutableStateOf<EpisodeKey?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState?.getBoolean("episode_link_consumed") != true) {
+            episodeLink = intent.readEpisodeLink()
+        }
         enableEdgeToEdge()
         PremiereWorker.schedule(this)
         setContent {
@@ -98,10 +104,21 @@ class MainActivity : ComponentActivity() {
                 LocalConfiguration provides localized.resources.configuration,
             ) {
                 SeriesTheme(theme, state.darkAccentText) {
-                    TrackerScreen(state, model)
+                    TrackerScreen(state, model, episodeLink) { episodeLink = null }
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        episodeLink = intent.readEpisodeLink()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("episode_link_consumed", episodeLink == null)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onResume() {
@@ -135,10 +152,16 @@ private enum class PendingAction(val message: Int) {
     MARK_ALL_UNWATCHED(R.string.confirm_mark_all_unwatched),
     MARK_SEASON_WATCHED(R.string.confirm_mark_season_watched),
     MARK_SEASON_UNWATCHED(R.string.confirm_mark_season_unwatched),
+    WATCH_THROUGH(R.string.confirm_mark_watched_through),
 }
 
 @Composable
-private fun TrackerScreen(state: ScreenState, model: TrackerViewModel) {
+private fun TrackerScreen(
+    state: ScreenState,
+    model: TrackerViewModel,
+    episodeLink: EpisodeKey?,
+    onLinkConsumed: () -> Unit,
+) {
     var page by rememberSaveable { mutableStateOf(NavigationTab.FOLLOWING) }
     var pairingOrigin by rememberSaveable { mutableStateOf(NavigationTab.FOLLOWING) }
     var followingQuery by rememberSaveable { mutableStateOf("") }
@@ -151,14 +174,33 @@ private fun TrackerScreen(state: ScreenState, model: TrackerViewModel) {
     val selected = state.search?.firstOrNull { it.id.toLong() == pairingId }
     var showDetail by rememberSaveable { mutableStateOf(false) }
     var selectedSeason by rememberSaveable { mutableStateOf<Int?>(null) }
+    var throughNumber by rememberSaveable { mutableStateOf<Int?>(null) }
+    var focusSeriesId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var focusEpisodeNumber by rememberSaveable { mutableStateOf<Int?>(null) }
     val closeDetail = {
         showDetail = false
         model.closeDetail()
     }
     val openSeries: (Series) -> Unit = {
         selectedSeason = null
+        focusEpisodeNumber = null
         showDetail = true
         model.show(it)
+    }
+    LaunchedEffect(episodeLink, state.dashboard, state.busy) {
+        if (episodeLink == null || state.busy || state.dashboard == null) return@LaunchedEffect
+        val series = state.dashboard.following.firstOrNull { it.series.id == episodeLink.seriesId }?.series
+        if (series != null) {
+            page = NavigationTab.FOLLOWING
+            action = null
+            legacyId = null
+            pairingId = null
+            openSeries(series)
+            selectedSeason = episodeLink.season.toInt()
+            focusSeriesId = episodeLink.seriesId.toLong()
+            focusEpisodeNumber = episodeLink.number.toInt()
+        }
+        onLinkConsumed()
     }
     val cancelPairing = {
         page = pairingOrigin
@@ -215,6 +257,14 @@ private fun TrackerScreen(state: ScreenState, model: TrackerViewModel) {
                             val season = selectedSeason?.toUInt()
                             if (series != null && season != null) {
                                 model.setEpisodesWatched(series, season, pending == PendingAction.MARK_SEASON_WATCHED)
+                            }
+                        }
+                        PendingAction.WATCH_THROUGH -> {
+                            val series = state.detail
+                            val season = selectedSeason?.toUInt()
+                            val number = throughNumber?.toUInt()
+                            if (series != null && season != null && number != null) {
+                                model.markWatchedThrough(EpisodeKey(series.id, season, number))
                             }
                         }
                         PendingAction.UNFOLLOW -> {
@@ -290,11 +340,12 @@ private fun TrackerScreen(state: ScreenState, model: TrackerViewModel) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
             state.message?.let { message ->
-                StatusMessageBanner(message, onDismiss = model::dismissMessage)
+                StatusMessageBanner(message, !state.busy, model::dismissMessage, model::undoNextWatched)
             }
 
             val dashboard = state.dashboard
             val detail = state.detail
+            val detailProgress = dashboard?.following?.firstOrNull { it.series.id == detail?.id }
             val canAct = !state.busy
             val followSeries: (Series) -> Unit = {
                 selectedSeason = null
@@ -313,7 +364,10 @@ private fun TrackerScreen(state: ScreenState, model: TrackerViewModel) {
                     selectedSeason = selectedSeason?.toUInt(),
                     selectSeason = { selectedSeason = it.toInt() },
                     enabled = canAct,
-                    archived = dashboard.following.any { it.series.id == detail.id && it.archived },
+                    archived = detailProgress?.archived == true,
+                    premierePolicy = detailProgress?.premierePolicy ?: PremierePolicy.EVERY_EPISODE,
+                    focusedEpisode = focusEpisodeNumber?.toUInt()?.takeIf { focusSeriesId == detail.id.toLong() },
+                    onEpisodeFocused = { focusEpisodeNumber = null },
                     loadPoster = model::loadPoster,
                     onBack = closeDetail,
                     onUnfollow = { action = PendingAction.UNFOLLOW },
@@ -326,6 +380,12 @@ private fun TrackerScreen(state: ScreenState, model: TrackerViewModel) {
                         model.search(detail.name)
                     },
                     onWatch = model::watched,
+                    onWatchThrough = { episode ->
+                        selectedSeason = episode.season.toInt()
+                        throughNumber = episode.number.toInt()
+                        action = PendingAction.WATCH_THROUGH
+                    },
+                    onPremierePolicyChange = { model.setPremierePolicy(detail, it) },
                     onSetAllWatched = { watched ->
                         action = if (watched) PendingAction.MARK_ALL_WATCHED else PendingAction.MARK_ALL_UNWATCHED
                     },
@@ -337,6 +397,7 @@ private fun TrackerScreen(state: ScreenState, model: TrackerViewModel) {
                 )
                 page == NavigationTab.FOLLOWING -> FollowingPage(
                     series = dashboard.following,
+                    continueWatching = dashboard.continueWatching,
                     query = followingQuery,
                     changeQuery = { followingQuery = it },
                     filter = followingFilter,
@@ -386,7 +447,12 @@ private fun TrackerScreen(state: ScreenState, model: TrackerViewModel) {
 private const val STATUS_MESSAGE_TIMEOUT_MILLIS = 5_000L
 
 @Composable
-private fun StatusMessageBanner(message: UiMessage, onDismiss: (UiMessage) -> Unit) {
+private fun StatusMessageBanner(
+    message: UiMessage,
+    enabled: Boolean,
+    onDismiss: (UiMessage) -> Unit,
+    onUndo: (UiMessage) -> Unit,
+) {
     val accessibility = LocalAccessibilityManager.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val dismiss by rememberUpdatedState(onDismiss)
@@ -411,6 +477,10 @@ private fun StatusMessageBanner(message: UiMessage, onDismiss: (UiMessage) -> Un
             stringResource(message.text),
             Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
         )
-        ActionButton(R.string.dismiss) { onDismiss(message) }
+        if (message.undoWatched != null) {
+            ActionButton(R.string.undo_action, enabled) { onUndo(message) }
+        } else {
+            ActionButton(R.string.dismiss) { onDismiss(message) }
+        }
     }
 }

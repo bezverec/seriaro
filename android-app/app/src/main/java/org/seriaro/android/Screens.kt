@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -30,7 +31,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
@@ -55,9 +58,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import org.seriaro.core.Episode
 import org.seriaro.core.EpisodeState
+import org.seriaro.core.NextEpisode
 import org.seriaro.core.FollowingFilter
 import org.seriaro.core.Premiere
+import org.seriaro.core.PremierePolicy
 import org.seriaro.core.Series
 import org.seriaro.core.SeriesProgress
 import java.time.LocalDate
@@ -114,6 +120,7 @@ internal fun Subtle(text: String) {
 @Composable
 internal fun FollowingPage(
     series: List<SeriesProgress>,
+    continueWatching: List<NextEpisode>,
     query: String,
     changeQuery: (String) -> Unit,
     filter: FollowingFilter,
@@ -123,6 +130,7 @@ internal fun FollowingPage(
     open: (Series) -> Unit,
     onSearch: () -> Unit,
 ) {
+    val nextBySeries = remember(continueWatching) { continueWatching.associateBy { it.episode.seriesId } }
     val visible by produceState<List<SeriesProgress>?>(null, series, query, filter) {
         value = model.filteredFollowing(series, query, filter)
     }
@@ -179,6 +187,12 @@ internal fun FollowingPage(
                     ) {
                         Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(MaterialTheme.colorScheme.primary))
                     }
+                }
+                nextBySeries[progress.series.id]?.episode?.let { next ->
+                    val code = stringResource(R.string.episode_code, next.season.toInt(), next.number.toInt())
+                    val name = next.name.ifBlank { stringResource(R.string.untitled_episode) }
+                    Text(stringResource(R.string.continue_episode, code, name), style = MaterialTheme.typography.bodyMedium)
+                    ActionButton(R.string.mark_watched, enabled) { model.markNextWatched(next) }
                 }
             }
         }
@@ -308,12 +322,17 @@ internal fun SeriesDetail(
     selectSeason: (UInt) -> Unit,
     enabled: Boolean,
     archived: Boolean,
+    premierePolicy: PremierePolicy,
+    focusedEpisode: UInt?,
+    onEpisodeFocused: () -> Unit,
     loadPoster: suspend (Series) -> ImageBitmap?,
     onBack: () -> Unit,
     onUnfollow: () -> Unit,
     onRefresh: () -> Unit,
     onPair: () -> Unit,
     onWatch: (EpisodeState) -> Unit,
+    onWatchThrough: (Episode) -> Unit,
+    onPremierePolicyChange: (PremierePolicy) -> Unit,
     onSetAllWatched: (Boolean) -> Unit,
     onSetSeasonWatched: (UInt, Boolean) -> Unit,
     onArchive: (Boolean) -> Unit,
@@ -324,7 +343,23 @@ internal fun SeriesDetail(
         ?: seasons.firstOrNull { it > 0u }
         ?: seasons.firstOrNull()
     val seasonEpisodes = grouped[season].orEmpty()
-    LazyColumn(contentPadding = screenPadding, verticalArrangement = screenSpacing) {
+    val hasUnwatchedEpisodes = episodes.any { !it.watched }
+    val allWatched = episodes.isNotEmpty() && !hasUnwatchedEpisodes
+    val showBulkActions = episodes.isNotEmpty() || watchedSeasons.isNotEmpty() || archived
+    val hasSeasonUnwatched = seasonEpisodes.any { !it.watched }
+    val hasSeasonWatched = season != null && season in watchedSeasons
+    val showSeasonActions = hasSeasonUnwatched || hasSeasonWatched
+    val listState = rememberLazyListState()
+    LaunchedEffect(focusedEpisode, season, seasonEpisodes, enabled) {
+        if (focusedEpisode == null || !enabled) return@LaunchedEffect
+        val index = seasonEpisodes.indexOfFirst { it.episode.number == focusedEpisode }
+        if (index >= 0) {
+            val headers = 1 + listOf(showBulkActions, seasons.isNotEmpty(), showSeasonActions).count { it }
+            listState.scrollToItem(headers + index)
+        }
+        onEpisodeFocused()
+    }
+    LazyColumn(state = listState, contentPadding = screenPadding, verticalArrangement = screenSpacing) {
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 ActionButton(R.string.back, enabled, onClick = onBack)
@@ -348,10 +383,16 @@ internal fun SeriesDetail(
             } else {
                 Subtle(stringResource(R.string.legacy_series))
             }
+            Subtle(stringResource(R.string.notifications))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PremierePolicy.entries.forEach { policy ->
+                    ActionButton(policy.label, enabled, primary = premierePolicy == policy) {
+                        if (premierePolicy != policy) onPremierePolicyChange(policy)
+                    }
+                }
+            }
         }
-        val hasUnwatchedEpisodes = episodes.any { !it.watched }
-        val allWatched = episodes.isNotEmpty() && !hasUnwatchedEpisodes
-        if (episodes.isNotEmpty() || watchedSeasons.isNotEmpty() || archived) item {
+        if (showBulkActions) item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (hasUnwatchedEpisodes) {
                     ActionButton(R.string.mark_all_watched, enabled) { onSetAllWatched(true) }
@@ -375,19 +416,15 @@ internal fun SeriesDetail(
                 }
             }
         }
-        if (season != null) {
-            val hasUnwatched = seasonEpisodes.any { !it.watched }
-            val hasWatched = season in watchedSeasons
-            if (hasUnwatched || hasWatched) item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (hasUnwatched) {
-                        val label = if (season == 0u) R.string.mark_specials_watched else R.string.mark_season_watched
-                        ActionButton(label, enabled) { onSetSeasonWatched(season, true) }
-                    }
-                    if (hasWatched) {
-                        val label = if (season == 0u) R.string.mark_specials_unwatched else R.string.mark_season_unwatched
-                        ActionButton(label, enabled) { onSetSeasonWatched(season, false) }
-                    }
+        if (season != null && showSeasonActions) item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (hasSeasonUnwatched) {
+                    val label = if (season == 0u) R.string.mark_specials_watched else R.string.mark_season_watched
+                    ActionButton(label, enabled) { onSetSeasonWatched(season, true) }
+                }
+                if (hasSeasonWatched) {
+                    val label = if (season == 0u) R.string.mark_specials_unwatched else R.string.mark_season_unwatched
+                    ActionButton(label, enabled) { onSetSeasonWatched(season, false) }
                 }
             }
         }
@@ -402,10 +439,18 @@ internal fun SeriesDetail(
                 ActionButton(if (item.watched) R.string.mark_unwatched else R.string.mark_watched, enabled, primary = item.watched) {
                     onWatch(item)
                 }
+                ActionButton(R.string.mark_watched_through, enabled) { onWatchThrough(ep) }
             }
         }
     }
 }
+
+private val PremierePolicy.label: Int
+    get() = when (this) {
+        PremierePolicy.EVERY_EPISODE -> R.string.premiere_every_episode
+        PremierePolicy.SEASON_PREMIERE -> R.string.premiere_season_only
+        PremierePolicy.MUTED -> R.string.premiere_muted
+    }
 
 @Composable
 internal fun CalendarScreen(premieres: List<Premiere>, enabled: Boolean, refresh: () -> Unit, open: (UInt) -> Unit) {

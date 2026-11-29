@@ -17,9 +17,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.seriaro.core.CoreException
 import org.seriaro.core.Dashboard
+import org.seriaro.core.Episode
 import org.seriaro.core.EpisodeKey
 import org.seriaro.core.EpisodeState
 import org.seriaro.core.FollowingFilter
+import org.seriaro.core.PremierePolicy
 import org.seriaro.core.SeriesProgress
 import org.seriaro.core.Series
 import org.seriaro.core.Settings
@@ -36,9 +38,11 @@ internal data class CredentialsSummary(
 internal class UiMessage private constructor(
     @StringRes val text: Int,
     val autoDismiss: Boolean,
+    val undoWatched: EpisodeKey? = null,
 ) {
     companion object {
-        fun status(@StringRes text: Int) = UiMessage(text, autoDismiss = true)
+        fun status(@StringRes text: Int, undoWatched: EpisodeKey? = null) =
+            UiMessage(text, autoDismiss = true, undoWatched = undoWatched)
         fun error(@StringRes text: Int) = UiMessage(text, autoDismiss = false)
     }
 }
@@ -107,6 +111,35 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
     fun watched(state: EpisodeState) = operation {
         val episode = state.episode
         app.tracker.setWatched(EpisodeKey(episode.seriesId, episode.season, episode.number), !state.watched)
+        snapshot()
+    }
+
+    fun markNextWatched(episode: Episode) = operation {
+        val key = EpisodeKey(episode.seriesId, episode.season, episode.number)
+        val marked = app.tracker.markEpisodeWatched(key)
+        snapshot().copy(message = if (marked) UiMessage.status(R.string.status_next_watched, key) else null)
+    }
+
+    fun undoNextWatched(message: UiMessage) {
+        val key = message.undoWatched ?: return
+        if (state.value.message !== message) return
+        operation {
+            app.tracker.setWatched(key, false)
+            snapshot()
+        }
+    }
+
+    fun markWatchedThrough(key: EpisodeKey) = operation {
+        app.tracker.markWatchedThrough(key)
+        snapshot().copy(message = UiMessage.status(R.string.status_watched_through))
+    }
+
+    fun setPremierePolicy(series: Series, policy: PremierePolicy) = operation {
+        synchronized(app.premiereNotificationLock) {
+            app.tracker.setPremierePolicy(series.id, policy)
+            PremiereWorker.cancelForSeries(app, series.id)
+        }
+        if (policy != PremierePolicy.MUTED) PremiereWorker.checkSoon(app)
         snapshot()
     }
 
@@ -240,6 +273,11 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
             mutable.update { current ->
                 val message = if (updated.message === working.message) current.message else updated.message
                 updated.copy(busy = false, message = message)
+            }
+            if (initial.dashboard?.continueWatching != updated.dashboard?.continueWatching ||
+                initial.dashboard?.settings?.language != updated.dashboard?.settings?.language
+            ) {
+                ContinueWatchingWidget.scheduleUpdate(app)
             }
         }
     }

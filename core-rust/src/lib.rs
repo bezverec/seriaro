@@ -163,6 +163,23 @@ pub struct SeriesProgress {
     pub watched_count: u32,
     pub episode_count: u32,
     pub archived: bool,
+    pub premiere_policy: PremierePolicy,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum PremierePolicy {
+    #[default]
+    EveryEpisode = 0,
+    SeasonPremiere = 1,
+    Muted = 2,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct NextEpisode {
+    pub series_name: String,
+    pub episode: Episode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -212,6 +229,7 @@ pub struct Dashboard {
     pub settings: Settings,
     pub following: Vec<SeriesProgress>,
     pub upcoming: Vec<Premiere>,
+    pub continue_watching: Vec<NextEpisode>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, uniffi::Record)]
@@ -314,6 +332,23 @@ impl Tracker {
 
     pub fn set_watched(&self, key: EpisodeKey, watched: bool) -> Result<()> {
         self.store.set_watched(&key, watched)
+    }
+
+    pub fn continue_watching(&self, today: String, limit: u32) -> Result<Vec<NextEpisode>> {
+        parse_date(&today)?;
+        self.store.continue_watching(&today, limit)
+    }
+
+    pub fn mark_episode_watched(&self, key: EpisodeKey) -> Result<bool> {
+        self.store.mark_episode_watched(&key)
+    }
+
+    pub fn mark_watched_through(&self, key: EpisodeKey) -> Result<()> {
+        self.store.mark_watched_through(&key)
+    }
+
+    pub fn set_premiere_policy(&self, id: u32, policy: PremierePolicy) -> Result<()> {
+        self.store.set_premiere_policy(id, policy)
     }
 
     pub fn set_archived(&self, id: u32, archived: bool) -> Result<()> {

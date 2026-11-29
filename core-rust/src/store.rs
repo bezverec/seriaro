@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
@@ -8,13 +8,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::tvmaze::{catalog_url, clean_poster_url, is_tvmaze, CREDIT, ID_NAMESPACE};
 use crate::{
-    validated_settings, Catalog, CoreError, Dashboard, Episode, EpisodeKey, EpisodeState, Premiere,
-    Result, Series, SeriesProgress, Settings,
+    validated_settings, Catalog, CoreError, Dashboard, Episode, EpisodeKey, EpisodeState,
+    NextEpisode, Premiere, PremierePolicy, Result, Series, SeriesProgress, Settings,
 };
 
 pub(crate) const MAX_BACKUP_BYTES: usize = 32 * 1024 * 1024;
 const SCHEMA_VERSION: u32 = 1;
-const DB_VERSION: u32 = 2;
+const DB_VERSION: u32 = 3;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL);
@@ -60,6 +60,14 @@ struct Backup {
     settings: Settings,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     catalog_attribution: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    premiere_preferences: Vec<PremierePreference>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PremierePreference {
+    series_id: u32,
+    policy: PremierePolicy,
 }
 
 #[derive(Deserialize)]
@@ -95,7 +103,7 @@ impl Store {
             "SELECT f.id, f.name, f.overview, f.first_air_date, f.poster_url, f.archived,
                     (SELECT COUNT(*) FROM watched w JOIN episodes USING (series_id, season, number)
                      WHERE w.series_id = f.id),
-                    (SELECT COUNT(*) FROM episodes e WHERE e.series_id = f.id)
+                    (SELECT COUNT(*) FROM episodes e WHERE e.series_id = f.id), f.premiere_policy
              FROM following f ORDER BY f.name COLLATE NOCASE, f.id",
         )?;
         let following = stmt
@@ -105,6 +113,7 @@ impl Store {
                     archived: row.get(5)?,
                     watched_count: row.get(6)?,
                     episode_count: row.get(7)?,
+                    premiere_policy: read_premiere_policy(row, 8)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -112,7 +121,12 @@ impl Store {
             settings: read_settings(&conn)?,
             following,
             upcoming: read_premieres(&conn, start, end, false)?,
+            continue_watching: read_next_episodes(&conn, start, u32::MAX)?,
         })
+    }
+
+    pub(crate) fn continue_watching(&self, today: &str, limit: u32) -> Result<Vec<NextEpisode>> {
+        read_next_episodes(&*self.lock()?, today, limit)
     }
 
     pub(crate) fn save_catalog(&self, catalog: &Catalog, today: &str, follow: bool) -> Result<()> {
@@ -176,6 +190,11 @@ impl Store {
              WHERE id = ? AND EXISTS(SELECT 1 FROM following WHERE id = ? AND archived = 1)",
             ids,
         )?;
+        tx.execute(
+            "UPDATE following SET premiere_policy = (SELECT premiere_policy FROM following WHERE id = ?2)
+             WHERE id = ?1 AND premiere_policy = 0",
+            ids,
+        )?;
         tx.execute("DELETE FROM following WHERE id = ?", [legacy_id])?;
         tx.commit()?;
         Ok(())
@@ -219,6 +238,41 @@ impl Store {
             )?;
         }
         Ok(())
+    }
+
+    pub(crate) fn mark_episode_watched(&self, key: &EpisodeKey) -> Result<bool> {
+        let changed = self.lock()?.execute(
+            "INSERT OR IGNORE INTO watched(series_id, season, number)
+             SELECT series_id, season, number FROM episodes
+             WHERE series_id = ? AND season = ? AND number = ?",
+            params![key.series_id, key.season, key.number],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub(crate) fn mark_watched_through(&self, key: &EpisodeKey) -> Result<()> {
+        let conn = self.lock()?;
+        let identity = params![key.series_id, key.season, key.number];
+        let exists: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM episodes WHERE series_id = ? AND season = ? AND number = ?)",
+            identity,
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Err(CoreError::InvalidItem);
+        }
+        conn.execute(
+            "INSERT OR IGNORE INTO watched(series_id, season, number)
+             SELECT series_id, season, number FROM episodes
+             WHERE series_id = ?1 AND (season = 0) = (?2 = 0)
+               AND (season < ?2 OR (season = ?2 AND number <= ?3))",
+            identity,
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn set_premiere_policy(&self, id: u32, policy: PremierePolicy) -> Result<()> {
+        write_premiere_policy(&*self.lock()?, id, policy)
     }
 
     pub(crate) fn mark_episodes_watched(&self, id: u32, season: Option<u32>) -> Result<()> {
@@ -310,14 +364,30 @@ impl Store {
     pub(crate) fn export_backup(&self) -> Result<Vec<u8>> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT id, name, overview, first_air_date, poster_url, archived FROM following ORDER BY id",
+            "SELECT id, name, overview, first_air_date, poster_url, archived, premiere_policy
+             FROM following ORDER BY id",
         )?;
         let series = stmt
-            .query_map([], |row| Ok((read_series(row)?, row.get(5)?)))?
+            .query_map([], |row| {
+                Ok((
+                    read_series(row)?,
+                    row.get(5)?,
+                    read_premiere_policy(row, 6)?,
+                ))
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        let premiere_preferences = series
+            .iter()
+            .filter_map(|(series, _, policy)| {
+                (*policy != PremierePolicy::EveryEpisode).then_some(PremierePreference {
+                    series_id: series.id,
+                    policy: *policy,
+                })
+            })
+            .collect();
         let following = series
             .into_iter()
-            .map(|(series, archived)| {
+            .map(|(series, archived, _)| {
                 let episodes = read_episodes(&conn, series.id)?
                     .into_iter()
                     .map(|state| state.episode)
@@ -351,6 +421,7 @@ impl Store {
             watched,
             settings: read_settings(&conn)?,
             catalog_attribution,
+            premiere_preferences,
         };
         let bytes = serde_json::to_vec_pretty(&backup).map_err(|_| CoreError::InvalidBackup)?;
         if bytes.len() > MAX_BACKUP_BYTES {
@@ -367,11 +438,28 @@ impl Store {
             tx.execute("DELETE FROM following", [])?;
             write_settings(&tx, &backup.settings)?;
         }
+        let preferences: HashMap<_, _> = backup
+            .premiere_preferences
+            .into_iter()
+            .map(|preference| (preference.series_id, preference.policy))
+            .collect();
         for catalog in backup.following {
+            let id = catalog.series.id;
+            let policy = preferences.get(&id);
+            let keep_local = merge
+                && policy.is_some()
+                && tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM following WHERE id = ?)",
+                    [id],
+                    |row| row.get::<_, bool>(0),
+                )?;
             if merge {
                 merge_catalog(&tx, &catalog)?;
             } else {
                 replace_catalog(&tx, &catalog, None)?;
+            }
+            if let Some(&policy) = policy.filter(|_| !keep_local) {
+                write_premiere_policy(&tx, id, policy)?;
             }
         }
         for key in backup.watched {
@@ -389,14 +477,20 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let version = tx.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?;
     match version {
-        0 => tx.execute_batch(SCHEMA_V1)?,
-        1 => {}
         DB_VERSION => return Ok(()),
+        0 => tx.execute_batch(SCHEMA_V1)?,
+        1 | 2 => {}
         _ => return Err(CoreError::DatabaseVersion),
     }
+    if version < 2 {
+        tx.execute_batch(
+            "ALTER TABLE following ADD COLUMN poster_url TEXT;
+             ALTER TABLE following ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1));",
+        )?;
+    }
     tx.execute_batch(
-        "ALTER TABLE following ADD COLUMN poster_url TEXT;
-         ALTER TABLE following ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1));",
+        "ALTER TABLE following ADD COLUMN premiere_policy INTEGER NOT NULL DEFAULT 0
+         CHECK (premiere_policy IN (0, 1, 2));",
     )?;
     tx.pragma_update(None, "user_version", DB_VERSION)?;
     tx.commit()?;
@@ -468,6 +562,59 @@ fn read_episodes(conn: &Connection, id: u32) -> Result<Vec<EpisodeState>> {
     Ok(results)
 }
 
+fn read_next_episodes(conn: &Connection, today: &str, limit: u32) -> Result<Vec<NextEpisode>> {
+    let mut stmt = conn.prepare(
+        "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, f.name
+         FROM following f
+         JOIN episodes e ON e.rowid = (
+             SELECT candidate.rowid FROM episodes candidate
+             WHERE candidate.series_id = f.id AND candidate.season > 0 AND candidate.air_date < ?1
+               AND NOT EXISTS (
+                   SELECT 1 FROM watched w WHERE w.series_id = candidate.series_id
+                       AND w.season = candidate.season AND w.number = candidate.number
+               )
+             ORDER BY candidate.season, candidate.number LIMIT 1
+         )
+         WHERE f.archived = 0 AND EXISTS (
+             SELECT 1 FROM watched w JOIN episodes known USING (series_id, season, number)
+             WHERE w.series_id = f.id AND w.season > 0
+         )
+         ORDER BY f.name COLLATE NOCASE, f.id LIMIT ?2",
+    )?;
+    let results = stmt
+        .query_map(params![today, limit], |row| {
+            Ok(NextEpisode {
+                episode: read_episode(row)?,
+                series_name: row.get(6)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(results)
+}
+
+fn read_premiere_policy(row: &Row<'_>, index: usize) -> rusqlite::Result<PremierePolicy> {
+    match row.get::<_, u8>(index)? {
+        0 => Ok(PremierePolicy::EveryEpisode),
+        1 => Ok(PremierePolicy::SeasonPremiere),
+        2 => Ok(PremierePolicy::Muted),
+        value => Err(rusqlite::Error::IntegralValueOutOfRange(
+            index,
+            i64::from(value),
+        )),
+    }
+}
+
+fn write_premiere_policy(conn: &Connection, id: u32, policy: PremierePolicy) -> Result<()> {
+    let changed = conn.execute(
+        "UPDATE following SET premiere_policy = ? WHERE id = ?",
+        params![policy as u8, id],
+    )?;
+    if changed == 0 {
+        return Err(CoreError::InvalidItem);
+    }
+    Ok(())
+}
+
 fn read_premieres(
     conn: &Connection,
     start: &str,
@@ -481,7 +628,10 @@ fn read_premieres(
          LEFT JOIN notified n ON n.series_id = e.series_id AND n.season = e.season
              AND n.number = e.number AND n.air_date = e.air_date
          WHERE e.air_date BETWEEN ? AND ?
-           AND (? = 0 OR (w.series_id IS NULL AND n.series_id IS NULL))
+           AND (? = 0 OR (
+               w.series_id IS NULL AND n.series_id IS NULL
+               AND (f.premiere_policy = 0 OR (f.premiere_policy = 1 AND e.season > 0 AND e.number = 1))
+           ))
          ORDER BY e.air_date, f.name COLLATE NOCASE, e.series_id, e.season, e.number"
     ))?;
     let results = stmt
@@ -572,6 +722,12 @@ fn decode_backup(data: &[u8]) -> Result<Backup> {
         .iter()
         .any(|key| key.number == 0 || !seen.contains(&key.series_id))
     {
+        return Err(CoreError::InvalidBackup);
+    }
+    let mut preference_ids = HashSet::new();
+    if backup.premiere_preferences.iter().any(|preference| {
+        !seen.contains(&preference.series_id) || !preference_ids.insert(preference.series_id)
+    }) {
         return Err(CoreError::InvalidBackup);
     }
     Ok(backup)
@@ -785,6 +941,88 @@ mod tests {
                 .poster_url
                 .as_deref(),
             Some(poster)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn continue_watching_uses_first_released_regular_episode_and_advances() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        let mut show = catalog(1);
+        let episode = show.episodes[0].clone();
+        for (season, number, date) in [
+            (0, 1, Some("2026-11-18")),
+            (1, 2, Some("2026-11-22")),
+            (1, 3, None),
+            (1, 4, Some("2026-11-20")),
+            (1, 5, Some(TODAY)),
+            (2, 1, Some("2026-11-20")),
+            (2, 2, Some("2026-12-30")),
+        ] {
+            show.episodes.push(Episode {
+                season,
+                number,
+                air_date: date.map(str::to_owned),
+                ..episode.clone()
+            });
+        }
+        store.save_catalog(&show, TODAY, true)?;
+        assert!(store.continue_watching(TODAY, 3)?.is_empty());
+        store.set_watched(&KEY, true)?;
+        let next = store.dashboard(TODAY, TODAY)?.continue_watching;
+        assert_eq!(next[0].episode.number, 4);
+        let fourth = EpisodeKey { number: 4, ..KEY };
+        assert!(store.mark_episode_watched(&fourth)?);
+        assert!(!store.mark_episode_watched(&fourth)?);
+        assert_eq!(store.continue_watching(TODAY, 1)?[0].episode.season, 2);
+        store.set_watched(&fourth, false)?;
+        assert_eq!(store.continue_watching(TODAY, 1)?[0].episode.number, 4);
+
+        store.save_catalog(&catalog(2), TODAY, true)?;
+        let last = EpisodeKey { season: 2, ..KEY };
+        store.mark_watched_through(&last)?;
+        store.mark_watched_through(&last)?;
+        assert!(store.episodes(1)?.iter().all(|entry| {
+            let episode = &entry.episode;
+            entry.watched == (episode.season > 0 && (episode.season, episode.number) <= (2, 1))
+        }));
+        assert!(!store.episodes(2)?[0].watched);
+        assert_eq!(
+            store.mark_watched_through(&EpisodeKey { number: 99, ..KEY }),
+            Err(CoreError::InvalidItem)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn premiere_preferences_filter_notifications_and_survive_backup() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        let mut show = catalog(1);
+        let episode = show.episodes[0].clone();
+        show.episodes.push(Episode {
+            number: 2,
+            ..episode.clone()
+        });
+        show.episodes.push(Episode {
+            season: 0,
+            ..episode
+        });
+        store.save_catalog(&show, TODAY, true)?;
+        store.set_premiere_policy(1, PremierePolicy::SeasonPremiere)?;
+        let premieres = store.premieres(TODAY, TODAY, true)?;
+        assert_eq!(premieres.len(), 1);
+        assert_eq!(premieres[0].episode.season, 1);
+        assert_eq!(premieres[0].episode.number, 1);
+
+        let backup = store.export_backup()?;
+        store.set_premiere_policy(1, PremierePolicy::Muted)?;
+        store.import_backup(&backup, true)?;
+        assert!(store.premieres(TODAY, TODAY, true)?.is_empty());
+        assert_eq!(store.premieres(TODAY, TODAY, false)?.len(), 3);
+        store.import_backup(&backup, false)?;
+        assert_eq!(
+            store.dashboard(TODAY, TODAY)?.following[0].premiere_policy,
+            PremierePolicy::SeasonPremiere
         );
         Ok(())
     }

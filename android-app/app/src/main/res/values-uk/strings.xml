@@ -139,4 +139,16 @@
     <string name="confirm_mark_season_unwatched">Зняти позначки перегляду з усіх епізодів вибраної групи?</string>
     <string name="status_marked_season_unwatched">Позначки перегляду вибраної групи знято.</string>
     <string name="mark_specials_unwatched">Зняти позначки перегляду зі спецвипусків</string>
+    <string name="continue_watching">Продовжити перегляд</string>
+    <string name="continue_episode">Наступний епізод · %1$s · %2$s</string>
+    <string name="continue_widget_empty">Немає епізодів для продовження перегляду.</string>
+    <string name="continue_widget_description">Наступні епізоди серіалів, які ви вже почали дивитися.</string>
+    <string name="undo_action">Скасувати</string>
+    <string name="status_next_watched">Епізод позначено як переглянутий.</string>
+    <string name="mark_watched_through">Позначити переглянутим до цього епізоду</string>
+    <string name="confirm_mark_watched_through">Позначити цей і попередні епізоди як переглянуті? Звичайні епізоди та спецвипуски позначаються окремо.</string>
+    <string name="status_watched_through">Епізоди до цього включно позначено як переглянуті.</string>
+    <string name="premiere_every_episode">Кожен епізод</string>
+    <string name="premiere_season_only">Прем’єри сезонів</string>
+    <string name="premiere_muted">Вимкнено</string>
 </resources>

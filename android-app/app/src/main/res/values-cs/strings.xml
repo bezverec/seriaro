@@ -139,4 +139,16 @@
     <string name="confirm_mark_season_unwatched">Zrušit označení zhlédnutých epizod ve vybrané skupině?</string>
     <string name="status_marked_season_unwatched">Označení zhlédnutých epizod ve vybrané skupině bylo zrušeno.</string>
     <string name="mark_specials_unwatched">Zrušit zhlédnutí speciálů</string>
+    <string name="continue_watching">Pokračovat ve sledování</string>
+    <string name="continue_episode">Další díl · %1$s · %2$s</string>
+    <string name="continue_widget_empty">Žádné epizody k pokračování.</string>
+    <string name="continue_widget_description">Další epizody rozkoukaných seriálů.</string>
+    <string name="undo_action">Zpět</string>
+    <string name="status_next_watched">Epizoda byla označena jako zhlédnutá.</string>
+    <string name="mark_watched_through">Označit zhlédnuto až sem</string>
+    <string name="confirm_mark_watched_through">Označit tuto epizodu a všechny předchozí jako zhlédnuté? Běžné epizody a speciály se označují zvlášť.</string>
+    <string name="status_watched_through">Epizody až po tuto byly označeny jako zhlédnuté.</string>
+    <string name="premiere_every_episode">Každý díl</string>
+    <string name="premiere_season_only">Premiéry řad</string>
+    <string name="premiere_muted">Vypnuto</string>
 </resources>

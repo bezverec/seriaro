@@ -133,4 +133,16 @@
     <string name="confirm_mark_season_unwatched">선택한 그룹의 모든 회차에서 시청 완료 표시를 취소할까요?</string>
     <string name="status_marked_season_unwatched">선택한 그룹의 시청 완료 표시를 취소했습니다.</string>
     <string name="mark_specials_unwatched">특별편의 시청 완료 표시 취소</string>
+    <string name="continue_watching">이어서 시청</string>
+    <string name="continue_episode">다음 회차 · %1$s · %2$s</string>
+    <string name="continue_widget_empty">이어서 볼 회차가 없습니다.</string>
+    <string name="continue_widget_description">시청을 시작한 시리즈의 다음 회차를 확인하세요.</string>
+    <string name="undo_action">실행 취소</string>
+    <string name="status_next_watched">회차를 시청 완료로 표시했습니다.</string>
+    <string name="mark_watched_through">여기까지 시청 완료로 표시</string>
+    <string name="confirm_mark_watched_through">이 회차와 이전 회차를 시청 완료로 표시할까요? 일반 회차와 특별편은 따로 표시됩니다.</string>
+    <string name="status_watched_through">이 회차까지 시청 완료로 표시했습니다.</string>
+    <string name="premiere_every_episode">모든 회차</string>
+    <string name="premiere_season_only">시즌 첫 회차</string>
+    <string name="premiere_muted">끄기</string>
 </resources>

@@ -135,4 +135,16 @@
     <string name="confirm_mark_season_unwatched">Ĉu nuligi la spektomarkojn de ĉiuj epizodoj en la elektita grupo?</string>
     <string name="status_marked_season_unwatched">La spektomarkoj de la elektita grupo estas nuligitaj.</string>
     <string name="mark_specials_unwatched">Nuligi la spektomarkojn de la specialaj epizodoj</string>
+    <string name="continue_watching">Daŭrigi spektadon</string>
+    <string name="continue_episode">Sekva epizodo · %1$s · %2$s</string>
+    <string name="continue_widget_empty">Neniu epizodo por daŭrigi la spektadon.</string>
+    <string name="continue_widget_description">La sekvaj epizodoj de la serioj, kiujn vi jam komencis.</string>
+    <string name="undo_action">Malfari</string>
+    <string name="status_next_watched">La epizodo estas markita kiel spektita.</string>
+    <string name="mark_watched_through">Marki kiel spektitajn ĝis ĉi tie</string>
+    <string name="confirm_mark_watched_through">Ĉu marki ĉi tiun kaj la antaŭajn epizodojn kiel spektitajn? Ordinaraj kaj specialaj epizodoj estas markataj aparte.</string>
+    <string name="status_watched_through">La epizodoj ĝis ĉi tiu estas markitaj kiel spektitaj.</string>
+    <string name="premiere_every_episode">Ĉiu epizodo</string>
+    <string name="premiere_season_only">Sezonaj premieroj</string>
+    <string name="premiere_muted">Malŝaltita</string>
 </resources>

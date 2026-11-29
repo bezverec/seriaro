@@ -6,7 +6,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.work.CoroutineWorker
@@ -50,6 +49,7 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
             // Use the local snapshot when the catalog returns incomplete metadata.
         }
         synchronized(app.premiereNotificationLock) { postPremieres(app, today) }
+        ContinueWatchingWidget.scheduleUpdate(app)
         return if (retryRefresh) Result.retry() else Result.success()
     }
 
@@ -72,15 +72,10 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
         ) {
             return
         }
-        val launch = PendingIntent.getActivity(
-            app,
-            0,
-            Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
-            PendingIntent.FLAG_IMMUTABLE,
-        )
         for (premiere in tracker.checkTodaysPremieres(today)) {
             val episode = premiere.episode
             val key = EpisodeKey(episode.seriesId, episode.season, episode.number)
+            val launch = PendingIntent.getActivity(app, 0, episodeIntent(app, key), PendingIntent.FLAG_IMMUTABLE)
             val code = context.getString(R.string.episode_code, episode.season.toInt(), episode.number.toInt())
             val episodeName = episode.name.ifBlank { context.getString(R.string.untitled_episode) }
             val notification = Notification.Builder(context, CHANNEL_ID)
@@ -114,6 +109,13 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
                 ExistingWorkPolicy.KEEP,
                 OneTimeWorkRequestBuilder<PremiereWorker>().build(),
             )
+        }
+
+        fun cancelForSeries(app: TrackerApplication, id: UInt) {
+            val manager = app.getSystemService(NotificationManager::class.java)
+            manager.activeNotifications
+                .filter { it.tag?.split('-')?.getOrNull(3)?.toUIntOrNull() == id }
+                .forEach { manager.cancel(it.tag, it.id) }
         }
 
         fun applyNotificationPreference(app: TrackerApplication, enabled: Boolean) {

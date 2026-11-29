@@ -142,4 +142,17 @@
     <string name="confirm_mark_season_unwatched">Clear the watched marks for all episodes in the selected group?</string>
     <string name="status_marked_season_unwatched">Watched marks cleared for the selected group.</string>
     <string name="mark_specials_unwatched">Mark specials as unwatched</string>
+    <string name="continue_watching">Continue watching</string>
+    <string name="continue_episode">Next episode · %1$s · %2$s</string>
+    <string name="continue_widget_empty">No episodes to continue watching.</string>
+    <string name="continue_widget_description">See the next episodes of the shows you’ve started.</string>
+    <string name="undo_action">Undo</string>
+    <string name="status_next_watched">Episode marked as watched.</string>
+    <string name="mark_watched_through">Mark watched through here</string>
+    <string name="confirm_mark_watched_through">Mark this episode and the ones before it as watched? Regular episodes and specials are tracked separately.</string>
+    <string name="status_watched_through">Episodes marked as watched through this one.</string>
+    <string name="premiere_every_episode">Every episode</string>
+    <string name="premiere_season_only">Season premieres</string>
+    <string name="premiere_muted">Off</string>
+    <string name="continue_widget_episode" translatable="false">%1$s\n%2$s · %3$s</string>
 </resources>
