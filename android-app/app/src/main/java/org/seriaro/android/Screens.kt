@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.seriaro.core.Episode
+import org.seriaro.core.EpisodeKey
 import org.seriaro.core.EpisodeState
 import org.seriaro.core.NextEpisode
 import org.seriaro.core.FollowingFilter
@@ -186,6 +187,7 @@ internal fun FollowingPage(
                     progress.series.firstAirDate?.let { Subtle(dateLabel(it)) }
                     if (progress.archived) Subtle(stringResource(R.string.archived))
                     if (progress.paused) Subtle(stringResource(R.string.following_paused))
+                    if (progress.pinned) Subtle(stringResource(R.string.series_pinned))
                     val count = progress.watchedCount.toInt()
                     Subtle(pluralStringResource(R.plurals.watched_count, count, count, progress.episodeCount.toInt()))
                     val fraction = if (progress.episodeCount == 0u) 0f
@@ -339,6 +341,7 @@ internal fun SeriesDetail(
     enabled: Boolean,
     archived: Boolean,
     paused: Boolean,
+    pinned: Boolean,
     spoilerFree: Boolean,
     premierePolicy: PremierePolicy,
     focusedEpisode: UInt?,
@@ -355,6 +358,7 @@ internal fun SeriesDetail(
     onSetSeasonWatched: (UInt, Boolean) -> Unit,
     onArchive: (Boolean) -> Unit,
     onPause: (Boolean) -> Unit,
+    onPin: (Boolean) -> Unit,
 ) {
     val grouped = episodes.groupBy { it.episode.season }
     val seasons = (grouped.keys + watchedSeasons).sorted()
@@ -407,6 +411,9 @@ internal fun SeriesDetail(
                 ActionButton(if (paused) R.string.resume_series else R.string.pause_series, enabled) {
                     onPause(!paused)
                 }
+            }
+            ActionButton(if (pinned) R.string.unpin_series else R.string.pin_series, enabled) {
+                onPin(!pinned)
             }
             Subtle(stringResource(R.string.notifications))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -485,19 +492,35 @@ private val PremierePolicy.label: Int
         PremierePolicy.MUTED -> R.string.premiere_muted
     }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CalendarScreen(
     premieres: List<Premiere>,
     spoilerFree: Boolean,
+    weekOnly: Boolean,
+    hidePaused: Boolean,
     enabled: Boolean,
     refresh: () -> Unit,
-    open: (UInt) -> Unit,
+    changeOptions: (Boolean, Boolean) -> Unit,
+    open: (EpisodeKey) -> Unit,
 ) {
     LazyColumn(contentPadding = screenPadding, verticalArrangement = screenSpacing) {
         item {
             SectionHeading(R.string.nav_calendar)
-            Subtle(pluralStringResource(R.plurals.calendar_range, 90, 90))
-            ActionButton(R.string.refresh, enabled, onClick = refresh)
+            val days = if (weekOnly) 7 else 90
+            Subtle(pluralStringResource(R.plurals.calendar_range, days, days))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SquareButton(pluralStringResource(R.plurals.calendar_days, 7, 7), enabled, primary = weekOnly) {
+                    if (!weekOnly) changeOptions(true, hidePaused)
+                }
+                SquareButton(pluralStringResource(R.plurals.calendar_days, 90, 90), enabled, primary = !weekOnly) {
+                    if (weekOnly) changeOptions(false, hidePaused)
+                }
+                ActionButton(R.string.calendar_hide_paused, enabled, primary = hidePaused) {
+                    changeOptions(weekOnly, !hidePaused)
+                }
+                ActionButton(R.string.refresh, enabled, onClick = refresh)
+            }
         }
         if (premieres.isEmpty()) item {
             BorderedPanel { Subtle(stringResource(R.string.calendar_empty)) }
@@ -510,7 +533,9 @@ internal fun CalendarScreen(
             }
             items(entries, key = { "${it.episode.seriesId}-${it.episode.season}-${it.episode.number}" }) { entry ->
                 val ep = entry.episode
-                BorderedPanel(Modifier.clickable(enabled = enabled) { open(ep.seriesId) }) {
+                BorderedPanel(Modifier.clickable(enabled = enabled) {
+                    open(EpisodeKey(ep.seriesId, ep.season, ep.number))
+                }) {
                     Text(entry.seriesName, style = MaterialTheme.typography.titleLarge)
                     EpisodeCode(ep.season, ep.number)
                     if (!spoilerFree || entry.watched) {

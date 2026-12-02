@@ -61,7 +61,7 @@
     <string name="replace_webdav">Download and replace</string>
     <string name="about">About</string>
     <string name="confirm_title">Confirm action</string>
-    <string name="confirm_replace">Replace your local watchlist, watched episodes, appearance and language with the backup?</string>
+    <string name="confirm_replace">Local settings will be replaced with settings from the backup.</string>
     <string name="confirm_upload">Upload the backup to the saved WebDAV address? This replaces any file already at that address.</string>
     <string name="confirm_unfollow">Remove the series and its watch history from this device?</string>
     <string name="confirm">Confirm</string>
@@ -178,4 +178,32 @@
     <string name="watch_date_invalid">Enter a valid date in YYYY-MM-DD format, today or earlier.</string>
     <string name="continue_widget_episode_hidden" translatable="false">%1$s · %2$s</string>
     <string name="watch_date_format" translatable="false">YYYY-MM-DD</string>
+    <string name="pin_series">Pin series</string>
+    <string name="unpin_series">Unpin series</string>
+    <string name="series_pinned">Pinned</string>
+    <string name="only_pinned">Pinned only</string>
+    <string name="pinned_episodes_empty">No aired episodes to watch from pinned series.</string>
+    <string name="calendar_hide_paused">Hide paused series</string>
+    <string name="watch_statistics">Watch statistics</string>
+    <string name="stats_this_month">Episodes watched this month</string>
+    <string name="stats_total">Total episodes watched</string>
+    <string name="stats_weekly">Episodes by week</string>
+    <string name="stats_top_series">Most watched series</string>
+    <string name="backup_preview">Review backup restore</string>
+    <string name="backup_preview_changed">Your library changed. Review the updated counts before restoring.</string>
+    <string name="backup_series_added">Series to add</string>
+    <string name="backup_watched_added">Watched marks to add</string>
+    <string name="backup_dates_filled">Missing dates to fill</string>
+    <string name="backup_date_conflicts">Conflicting watch dates</string>
+    <string name="backup_merge_dates">When dates differ, your current date is kept. The backup fills in missing dates.</string>
+    <string name="backup_series_replaced">Series to replace</string>
+    <string name="backup_watched_replaced">Watched marks to replace</string>
+    <string name="backup_series_removed">Series to remove</string>
+    <string name="backup_watched_removed">Watched marks to remove</string>
+    <string name="backup_merge_confirm">Merge data</string>
+    <string name="backup_replace_confirm">Replace data</string>
+    <plurals name="calendar_days">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
 </resources>

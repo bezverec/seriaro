@@ -54,7 +54,7 @@
     <string name="replace_webdav">De\' yIHev \'ej yItam</string>
     <string name="about">pat De\'</string>
     <string name="confirm_title">Qu\' yI\'ol</string>
-    <string name="confirm_replace">De\' nIb Dalo\'taHvIS lut mIr tetlh, lutHom bejpu\'ghach tamey, HaSta Hol je Datam\'a\'?</string>
+    <string name="confirm_replace">ghunmeH De\' ngo\' choH De\' polta\'bogh.</string>
     <string name="confirm_upload">WebDAV Quv polta\'boghDaq De\' nIb Dalab\'a\'? QuvvamDaq ghItlh tu\'lu\'chugh, ghItlhvetlh tamlu\'.</string>
     <string name="confirm_unfollow">janvamvo\' lut mIr, bejlu\'ta\'bogh lutHommey ta je Dateq\'a\'?</string>
     <string name="confirm">yI\'ol</string>
@@ -166,4 +166,31 @@
     <string name="watch_date">bejpu\'ghach jaj</string>
     <string name="watch_date_hint">jaj DaSovbe\'chugh, pagh yIghItlh.</string>
     <string name="watch_date_invalid">YYYY-MM-DD yIghItlh. DaHjaj pagh jaj vorgh yIwIv.</string>
+    <string name="pin_series">lut mIr yIpol</string>
+    <string name="unpin_series">lut mIr yIpolHa\'</string>
+    <string name="series_pinned">polta\'lu\'</string>
+    <string name="only_pinned">polta\'bogh neH</string>
+    <string name="pinned_episodes_empty">polta\'bogh lut mIrmeyvo\' lutHom DabejlaHbogh tu\'lu\'be\'.</string>
+    <string name="calendar_hide_paused">yevbogh lut mIrmey tISo\'</string>
+    <string name="watch_statistics">bejpu\'ghach mI\'mey</string>
+    <string name="stats_this_month">jarvam lutHommey Dabejpu\'bogh</string>
+    <string name="stats_total">lutHommey Dabejpu\'bogh Hoch</string>
+    <string name="stats_weekly">Hogh tin lutHommey</string>
+    <string name="stats_top_series">lut mIrmey Dabejpu\'bogh law\'</string>
+    <string name="backup_preview">De\' cheghmoHlu\'pa\' yInuD</string>
+    <string name="backup_preview_changed">choH tetlh. De\' cheghmoHlu\'pa\' mI\'mey chu\' tInuD.</string>
+    <string name="backup_series_added">lut mIrmey chellu\'bogh</string>
+    <string name="backup_watched_added">bejpu\'ghach tamey chellu\'bogh</string>
+    <string name="backup_dates_filled">jaj tu\'lu\'be\'bogh ghItlhlu\'bogh</string>
+    <string name="backup_date_conflicts">bejpu\'ghach jajmey pIm</string>
+    <string name="backup_merge_dates">pImchugh jajmey, jaj ngo\' pol. jaj tu\'lu\'be\'chugh, De\' SeHlawvo\' jaj yIchel.</string>
+    <string name="backup_series_replaced">lut mIrmey choHlu\'bogh</string>
+    <string name="backup_watched_replaced">bejpu\'ghach tamey choHlu\'bogh</string>
+    <string name="backup_series_removed">lut mIrmey teqlu\'bogh</string>
+    <string name="backup_watched_removed">bejpu\'ghach tamey teqlu\'bogh</string>
+    <string name="backup_merge_confirm">De\' yImuvmoH</string>
+    <string name="backup_replace_confirm">De\' yIchoH</string>
+    <plurals name="calendar_days">
+        <item quantity="other">%d jaj</item>
+    </plurals>
 </resources>

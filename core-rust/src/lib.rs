@@ -167,6 +167,7 @@ pub struct SeriesProgress {
     pub episode_count: u32,
     pub archived: bool,
     pub paused: bool,
+    pub pinned: bool,
     pub premiere_policy: PremierePolicy,
 }
 
@@ -259,6 +260,40 @@ pub struct WatchHistoryEntry {
     pub watched_on: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct WatchStatistics {
+    pub total: u32,
+    pub this_month: u32,
+    pub undated: u32,
+    pub weeks: Vec<WatchWeek>,
+    pub top_series: Vec<WatchedSeriesCount>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct WatchWeek {
+    pub starts_on: String,
+    pub count: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct WatchedSeriesCount {
+    pub series_id: u32,
+    pub series_name: String,
+    pub count: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct BackupPreview {
+    pub series_added: u32,
+    pub series_replaced: u32,
+    pub series_removed: u32,
+    pub watched_added: u32,
+    pub watched_replaced: u32,
+    pub watched_removed: u32,
+    pub dates_filled: u32,
+    pub date_conflicts: u32,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Catalog {
     series: Series,
@@ -315,6 +350,20 @@ impl Tracker {
         self.store.dashboard(&today, &end.to_string())
     }
 
+    pub fn dashboard_with_calendar(
+        &self,
+        today: String,
+        week_only: bool,
+        hide_paused: bool,
+    ) -> Result<Dashboard> {
+        let start = parse_date(&today)?;
+        let end = start
+            .checked_add_days(Days::new(if week_only { 6 } else { 89 }))
+            .ok_or(CoreError::InvalidDate)?;
+        self.store
+            .dashboard_with_calendar(&today, &end.to_string(), hide_paused)
+    }
+
     pub fn settings(&self) -> Result<Settings> {
         self.store.settings()
     }
@@ -369,6 +418,17 @@ impl Tracker {
         self.store.new_episodes(&today, newest_first)
     }
 
+    pub fn new_episodes_filtered(
+        &self,
+        today: String,
+        newest_first: bool,
+        pinned_only: bool,
+    ) -> Result<Vec<NextEpisode>> {
+        parse_date(&today)?;
+        self.store
+            .new_episodes_filtered(&today, newest_first, pinned_only)
+    }
+
     pub fn watch_history(
         &self,
         today: String,
@@ -388,6 +448,10 @@ impl Tracker {
             &today,
             filter == WatchHistoryFilter::Undated,
         )
+    }
+
+    pub fn watch_statistics(&self, today: String) -> Result<WatchStatistics> {
+        self.store.watch_statistics(parse_date(&today)?)
     }
 
     pub fn update_watch_date(
@@ -433,6 +497,10 @@ impl Tracker {
 
     pub fn set_paused(&self, id: u32, paused: bool) -> Result<()> {
         self.store.set_paused(id, paused)
+    }
+
+    pub fn set_pinned(&self, id: u32, pinned: bool) -> Result<()> {
+        self.store.set_pinned(id, pinned)
     }
 
     pub fn mark_all_watched(&self, id: u32) -> Result<()> {
@@ -529,6 +597,28 @@ impl Tracker {
         self.store.import_backup(&data, merge)
     }
 
+    pub fn preview_backup(&self, data: Vec<u8>, merge: bool) -> Result<BackupPreview> {
+        self.store.preview_backup(&data, merge)
+    }
+
+    pub fn import_reviewed_backup(
+        &self,
+        data: Vec<u8>,
+        merge: bool,
+        reviewed: BackupPreview,
+    ) -> Result<Option<BackupPreview>> {
+        self.store.import_reviewed_backup(&data, merge, &reviewed)
+    }
+
+    pub fn fetch_webdav_backup(
+        &self,
+        url: String,
+        username: String,
+        password: String,
+    ) -> Result<Vec<u8>> {
+        webdav::download(&url, &username, &password)
+    }
+
     pub fn upload_webdav(&self, url: String, username: String, password: String) -> Result<()> {
         webdav::upload(&url, &username, &password, self.export_backup()?)
     }
@@ -540,7 +630,7 @@ impl Tracker {
         password: String,
         merge: bool,
     ) -> Result<()> {
-        let data = webdav::download(&url, &username, &password)?;
+        let data = self.fetch_webdav_backup(url, username, password)?;
         self.import_backup(data, merge)
     }
 }

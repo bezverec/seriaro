@@ -33,10 +33,12 @@ import org.seriaro.core.WatchHistoryFilter
 internal fun NewEpisodesPage(
     entries: List<NextEpisode>?,
     newestFirst: Boolean,
+    pinnedOnly: Boolean,
     spoilerFree: Boolean,
     enabled: Boolean,
     onBack: () -> Unit,
     onSort: (Boolean) -> Unit,
+    onFilter: (Boolean) -> Unit,
     onOpen: (EpisodeKey) -> Unit,
     onWatch: (Episode) -> Unit,
 ) {
@@ -51,6 +53,7 @@ internal fun NewEpisodesPage(
                 ActionButton(R.string.oldest_first, enabled, primary = !newestFirst) {
                     if (newestFirst) onSort(false)
                 }
+                ActionButton(R.string.only_pinned, enabled, primary = pinnedOnly) { onFilter(!pinnedOnly) }
             }
         }
         if (entries == null) {
@@ -59,7 +62,10 @@ internal fun NewEpisodesPage(
                 else Subtle(stringResource(R.string.loading))
             }
         } else if (entries.isEmpty()) {
-            item { BorderedPanel { Subtle(stringResource(R.string.new_episodes_empty)) } }
+            item {
+                val emptyMessage = if (pinnedOnly) R.string.pinned_episodes_empty else R.string.new_episodes_empty
+                BorderedPanel { Subtle(stringResource(emptyMessage)) }
+            }
         }
         items(entries.orEmpty(), key = { episodeKey(EpisodeKey(it.episode.seriesId, it.episode.season, it.episode.number)) }) { entry ->
             val episode = entry.episode
@@ -80,13 +86,19 @@ internal fun NewEpisodesPage(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun WatchHistoryPage(state: ScreenState, model: TrackerViewModel, onBack: () -> Unit) {
+internal fun WatchHistoryPage(
+    state: ScreenState,
+    model: TrackerViewModel,
+    onBack: () -> Unit,
+    onStatistics: () -> Unit,
+) {
     val enabled = !state.busy
     val entries = state.watchHistory
     LazyColumn(contentPadding = screenPadding, verticalArrangement = screenSpacing) {
         item {
             ActionButton(R.string.back, onClick = onBack)
             SectionHeading(R.string.watch_history)
+            ActionButton(R.string.watch_statistics, enabled, onClick = onStatistics)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 WatchHistoryFilter.entries.forEach { filter ->
                     ActionButton(filter.label, enabled, primary = state.historyFilter == filter) {

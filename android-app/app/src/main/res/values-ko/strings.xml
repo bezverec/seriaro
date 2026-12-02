@@ -54,7 +54,7 @@
     <string name="replace_webdav">다운로드 후 덮어쓰기</string>
     <string name="about">앱 정보</string>
     <string name="confirm_title">작업 확인</string>
-    <string name="confirm_replace">이 기기의 목록, 시청 기록, 화면 설정과 언어를 백업 내용으로 덮어쓸까요?</string>
+    <string name="confirm_replace">현재 설정이 백업의 설정으로 교체됩니다.</string>
     <string name="confirm_upload">저장된 WebDAV 주소로 백업을 올릴까요? 해당 주소에 있는 기존 파일을 덮어씁니다.</string>
     <string name="confirm_unfollow">이 기기에서 시리즈와 해당 시청 기록을 삭제할까요?</string>
     <string name="confirm">확인</string>
@@ -166,4 +166,31 @@
     <string name="watch_date">시청 날짜</string>
     <string name="watch_date_hint">날짜를 모르면 비워 두세요.</string>
     <string name="watch_date_invalid">오늘 또는 이전의 유효한 날짜를 YYYY-MM-DD 형식으로 입력하세요.</string>
+    <string name="pin_series">시리즈 고정</string>
+    <string name="unpin_series">시리즈 고정 해제</string>
+    <string name="series_pinned">고정됨</string>
+    <string name="only_pinned">고정 항목만</string>
+    <string name="pinned_episodes_empty">고정한 시리즈에 아직 보지 않은 방영 회차가 없습니다.</string>
+    <string name="calendar_hide_paused">일시 중지된 시리즈 숨기기</string>
+    <string name="watch_statistics">시청 통계</string>
+    <string name="stats_this_month">이번 달에 본 회차</string>
+    <string name="stats_total">전체 시청 회차</string>
+    <string name="stats_weekly">주별 시청 회차</string>
+    <string name="stats_top_series">가장 많이 본 시리즈</string>
+    <string name="backup_preview">백업 복원 미리보기</string>
+    <string name="backup_preview_changed">라이브러리가 변경되었습니다. 복원 전에 업데이트된 수를 확인하세요.</string>
+    <string name="backup_series_added">추가할 시리즈</string>
+    <string name="backup_watched_added">추가할 시청 표시</string>
+    <string name="backup_dates_filled">채울 누락 날짜</string>
+    <string name="backup_date_conflicts">서로 다른 시청 날짜</string>
+    <string name="backup_merge_dates">날짜가 다르면 현재 날짜를 유지합니다. 누락된 날짜는 백업에서 채웁니다.</string>
+    <string name="backup_series_replaced">교체할 시리즈</string>
+    <string name="backup_watched_replaced">교체할 시청 표시</string>
+    <string name="backup_series_removed">삭제할 시리즈</string>
+    <string name="backup_watched_removed">삭제할 시청 표시</string>
+    <string name="backup_merge_confirm">데이터 병합</string>
+    <string name="backup_replace_confirm">데이터 교체</string>
+    <plurals name="calendar_days">
+        <item quantity="other">%d일</item>
+    </plurals>
 </resources>

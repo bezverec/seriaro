@@ -54,7 +54,7 @@
     <string name="replace_webdav">Завантажити й замінити</string>
     <string name="about">Про застосунок</string>
     <string name="confirm_title">Підтвердити дію</string>
-    <string name="confirm_replace">Замінити локальний список, історію переглядів, оформлення й мову даними з резервної копії?</string>
+    <string name="confirm_replace">Локальні налаштування буде замінено налаштуваннями з копії.</string>
     <string name="confirm_upload">Вивантажити резервну копію на збережену WebDAV-адресу? Наявний файл за цією адресою буде замінено.</string>
     <string name="confirm_unfollow">Видалити серіал та його історію переглядів із цього пристрою?</string>
     <string name="confirm">Підтвердити</string>
@@ -172,4 +172,34 @@
     <string name="watch_date">Дата перегляду</string>
     <string name="watch_date_hint">Залиште поле порожнім, якщо дата невідома.</string>
     <string name="watch_date_invalid">Введіть сьогоднішню або ранішу дійсну дату у форматі РРРР-ММ-ДД.</string>
+    <string name="pin_series">Закріпити серіал</string>
+    <string name="unpin_series">Відкріпити серіал</string>
+    <string name="series_pinned">Закріплено</string>
+    <string name="only_pinned">Лише закріплені</string>
+    <string name="pinned_episodes_empty">Немає випущених епізодів закріплених серіалів до перегляду.</string>
+    <string name="calendar_hide_paused">Приховати серіали на паузі</string>
+    <string name="watch_statistics">Статистика переглядів</string>
+    <string name="stats_this_month">Переглянуто цього місяця</string>
+    <string name="stats_total">Усього переглянуто епізодів</string>
+    <string name="stats_weekly">Епізоди за тижнями</string>
+    <string name="stats_top_series">Найчастіше переглянуті серіали</string>
+    <string name="backup_preview">Перегляд відновлення копії</string>
+    <string name="backup_preview_changed">Ваша бібліотека змінилася. Перевірте оновлені числа перед відновленням.</string>
+    <string name="backup_series_added">Серіали до додавання</string>
+    <string name="backup_watched_added">Позначки перегляду до додавання</string>
+    <string name="backup_dates_filled">Відсутні дати до заповнення</string>
+    <string name="backup_date_conflicts">Різні дати перегляду</string>
+    <string name="backup_merge_dates">Якщо дати різняться, зберігається поточна дата. Відсутні дати беруться з копії.</string>
+    <string name="backup_series_replaced">Серіали до заміни</string>
+    <string name="backup_watched_replaced">Позначки перегляду до заміни</string>
+    <string name="backup_series_removed">Серіали до вилучення</string>
+    <string name="backup_watched_removed">Позначки перегляду до вилучення</string>
+    <string name="backup_merge_confirm">Об’єднати дані</string>
+    <string name="backup_replace_confirm">Замінити дані</string>
+    <plurals name="calendar_days">
+        <item quantity="one">%d день</item>
+        <item quantity="few">%d дні</item>
+        <item quantity="many">%d днів</item>
+        <item quantity="other">%d дня</item>
+    </plurals>
 </resources>

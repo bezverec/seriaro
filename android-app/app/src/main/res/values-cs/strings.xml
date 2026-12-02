@@ -54,7 +54,7 @@
     <string name="replace_webdav">Stáhnout a přepsat</string>
     <string name="about">O aplikaci</string>
     <string name="confirm_title">Potvrzení akce</string>
-    <string name="confirm_replace">Přepsat místní seznam seriálů, zhlédnuté epizody, vzhled a jazyk podle zálohy?</string>
+    <string name="confirm_replace">Místní nastavení se nahradí nastavením ze zálohy.</string>
     <string name="confirm_upload">Nahrát zálohu na uloženou adresu WebDAV? Případný soubor na této adrese se přepíše.</string>
     <string name="confirm_unfollow">Odebrat seriál i historii jeho zhlédnutých epizod z tohoto zařízení?</string>
     <string name="confirm">Potvrdit</string>
@@ -172,4 +172,34 @@
     <string name="watch_date">Datum zhlédnutí</string>
     <string name="watch_date_hint">Pokud datum neznáte, pole nechte prázdné.</string>
     <string name="watch_date_invalid">Zadejte dnešní nebo dřívější platné datum ve formátu RRRR-MM-DD.</string>
+    <string name="pin_series">Připnout seriál</string>
+    <string name="unpin_series">Odepnout seriál</string>
+    <string name="series_pinned">Připnuto</string>
+    <string name="only_pinned">Jen připnuté</string>
+    <string name="pinned_episodes_empty">Žádné odvysílané díly z připnutých seriálů ke zhlédnutí.</string>
+    <string name="calendar_hide_paused">Skrýt pozastavené</string>
+    <string name="watch_statistics">Statistiky sledování</string>
+    <string name="stats_this_month">Díly zhlédnuté tento měsíc</string>
+    <string name="stats_total">Zhlédnuté díly celkem</string>
+    <string name="stats_weekly">Zhlédnuté díly po týdnech</string>
+    <string name="stats_top_series">Nejsledovanější seriály</string>
+    <string name="backup_preview">Náhled obnovy zálohy</string>
+    <string name="backup_preview_changed">Seznam se změnil. Před obnovou zkontroluj nové počty.</string>
+    <string name="backup_series_added">Seriály k přidání</string>
+    <string name="backup_watched_added">Záznamy zhlédnutí k přidání</string>
+    <string name="backup_dates_filled">Chybějící data k doplnění</string>
+    <string name="backup_date_conflicts">Rozdílná data zhlédnutí</string>
+    <string name="backup_merge_dates">Při rozdílu se zachová místní datum. Chybějící data se doplní ze zálohy.</string>
+    <string name="backup_series_replaced">Seriály k nahrazení</string>
+    <string name="backup_watched_replaced">Záznamy zhlédnutí k nahrazení</string>
+    <string name="backup_series_removed">Seriály k odstranění</string>
+    <string name="backup_watched_removed">Záznamy zhlédnutí k odstranění</string>
+    <string name="backup_merge_confirm">Sloučit data</string>
+    <string name="backup_replace_confirm">Přepsat data</string>
+    <plurals name="calendar_days">
+        <item quantity="one">%d den</item>
+        <item quantity="few">%d dny</item>
+        <item quantity="many">%d dne</item>
+        <item quantity="other">%d dní</item>
+    </plurals>
 </resources>

@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.seriaro.core.BackupPreview
 import org.seriaro.core.CoreException
 import org.seriaro.core.Dashboard
 import org.seriaro.core.Episode
@@ -28,6 +29,7 @@ import org.seriaro.core.Settings
 import org.seriaro.core.NextEpisode
 import org.seriaro.core.WatchHistoryEntry
 import org.seriaro.core.WatchHistoryFilter
+import org.seriaro.core.WatchStatistics
 import org.seriaro.core.accentUsesDarkText
 import org.seriaro.core.filterFollowing
 import java.io.ByteArrayOutputStream
@@ -50,6 +52,13 @@ internal class UiMessage private constructor(
     }
 }
 
+internal class ReviewedBackup(
+    val bytes: ByteArray,
+    val merge: Boolean,
+    val preview: BackupPreview,
+    val changed: Boolean = false,
+)
+
 internal data class ScreenState(
     val dashboard: Dashboard? = null,
     val darkAccentText: Boolean = true,
@@ -60,6 +69,11 @@ internal data class ScreenState(
     val watchedSeasons: List<UInt> = emptyList(),
     val newEpisodes: List<NextEpisode>? = null,
     val newestFirst: Boolean = true,
+    val pinnedOnly: Boolean = false,
+    val calendarWeekOnly: Boolean = false,
+    val calendarHidePaused: Boolean = false,
+    val watchStatistics: WatchStatistics? = null,
+    val reviewedBackup: ReviewedBackup? = null,
     val watchHistory: List<WatchHistoryEntry>? = null,
     val historyFilter: WatchHistoryFilter = WatchHistoryFilter.THIS_WEEK,
     val editingWatchDate: WatchHistoryEntry? = null,
@@ -174,8 +188,28 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
         snapshot()
     }
 
-    fun loadNewEpisodes(newestFirst: Boolean = state.value.newestFirst) = operation {
-        copy(newEpisodes = app.tracker.newEpisodes(localDate(), newestFirst), newestFirst = newestFirst)
+    fun setPinned(series: Series, pinned: Boolean) = operation {
+        app.tracker.setPinned(series.id, pinned)
+        snapshot()
+    }
+
+    fun loadNewEpisodes(
+        newestFirst: Boolean = state.value.newestFirst,
+        pinnedOnly: Boolean = state.value.pinnedOnly,
+    ) = operation {
+        copy(
+            newEpisodes = app.tracker.newEpisodesFiltered(localDate(), newestFirst, pinnedOnly),
+            newestFirst = newestFirst,
+            pinnedOnly = pinnedOnly,
+        )
+    }
+
+    fun setCalendarOptions(weekOnly: Boolean, hidePaused: Boolean) = operation {
+        copy(calendarWeekOnly = weekOnly, calendarHidePaused = hidePaused).snapshot()
+    }
+
+    fun loadWatchStatistics() = operation {
+        copy(watchStatistics = app.tracker.watchStatistics(localDate()))
     }
 
     fun loadWatchHistory(filter: WatchHistoryFilter = state.value.historyFilter) = operation {
@@ -258,7 +292,7 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
         copy(message = UiMessage.status(R.string.status_exported))
     }
 
-    fun importDocument(uri: Uri, merge: Boolean) = operation {
+    fun previewDocument(uri: Uri, merge: Boolean) = operation {
         val stream = app.contentResolver.openInputStream(uri) ?: throw IOException()
         val data = stream.use { input ->
             val buffer = ByteArray(8192)
@@ -271,8 +305,7 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
             }
             output.toByteArray()
         }
-        synchronized(app.premiereNotificationLock) { app.tracker.importBackup(data, merge) }
-        snapshotAfterImport()
+        copy(reviewedBackup = ReviewedBackup(data, merge, app.tracker.previewBackup(data, merge)))
     }
 
     fun uploadWebDav() = operation {
@@ -281,10 +314,26 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
         copy(message = UiMessage.status(R.string.status_exported))
     }
 
-    fun downloadWebDav(merge: Boolean) = operation {
+    fun previewWebDav(merge: Boolean) = operation {
         val config = app.secrets.readWebDav() ?: return@operation copy(message = UiMessage.error(R.string.error_webdav_missing))
-        app.tracker.downloadWebdav(config.url, config.username, config.password, merge)
-        snapshotAfterImport()
+        val data = app.tracker.fetchWebdavBackup(config.url, config.username, config.password)
+        copy(reviewedBackup = ReviewedBackup(data, merge, app.tracker.previewBackup(data, merge)))
+    }
+
+    fun dismissBackupPreview() = mutable.update {
+        if (it.busy) it else it.copy(reviewedBackup = null)
+    }
+
+    fun restoreReviewedBackup() = operation {
+        val backup = reviewedBackup ?: return@operation this
+        val updatedPreview = synchronized(app.premiereNotificationLock) {
+            app.tracker.importReviewedBackup(backup.bytes, backup.merge, backup.preview)
+        }
+        if (updatedPreview == null) {
+            snapshotAfterImport()
+        } else {
+            copy(reviewedBackup = ReviewedBackup(backup.bytes, backup.merge, updatedPreview, changed = true))
+        }
     }
 
     private fun ScreenState.snapshotAfterImport(): ScreenState {
@@ -295,7 +344,7 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
             }
             PremiereWorker.applyNotificationPreference(app, it.notificationsEnabled)
         }
-        return updated.copy(message = UiMessage.status(R.string.status_imported))
+        return updated.copy(reviewedBackup = null, message = UiMessage.status(R.string.status_imported))
     }
 
     fun dismissMessage(message: UiMessage) = mutable.update {
@@ -334,7 +383,7 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
 
     private fun ScreenState.snapshot(preferredDetail: Series? = detail): ScreenState {
         val today = localDate()
-        val updated = app.tracker.dashboard(today)
+        val updated = app.tracker.dashboardWithCalendar(today, calendarWeekOnly, calendarHidePaused)
         val updatedDetail = updated.following.firstOrNull { it.series.id == preferredDetail?.id }?.series
         return copy(
             dashboard = updated,
@@ -342,7 +391,7 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
             detail = updatedDetail,
             episodes = updatedDetail?.let { app.tracker.episodes(it.id) }.orEmpty(),
             watchedSeasons = updatedDetail?.let { app.tracker.watchedSeasons(it.id) }.orEmpty(),
-            newEpisodes = newEpisodes?.let { app.tracker.newEpisodes(today, newestFirst) },
+            newEpisodes = newEpisodes?.let { app.tracker.newEpisodesFiltered(today, newestFirst, pinnedOnly) },
             watchHistory = watchHistory?.let { app.tracker.watchHistory(today, historyFilter) },
         )
     }

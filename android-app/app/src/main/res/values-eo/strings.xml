@@ -54,7 +54,7 @@
     <string name="replace_webdav">Elŝuti kaj anstataŭigi</string>
     <string name="about">Pri la aplikaĵo</string>
     <string name="confirm_title">Konfirmi la agon</string>
-    <string name="confirm_replace">Ĉu anstataŭigi la lokajn liston, spektitajn epizodojn, aspekton kaj lingvon per la rezerva kopio?</string>
+    <string name="confirm_replace">La lokaj agordoj estos anstataŭigitaj per la agordoj de la sekurkopio.</string>
     <string name="confirm_upload">Ĉu alŝuti la rezervan kopion al la konservita WebDAV-adreso? Ĝi anstataŭigos ĉiun dosieron ĉe tiu adreso.</string>
     <string name="confirm_unfollow">Ĉu forigi la serion kaj ĝian spektohistorion de ĉi tiu aparato?</string>
     <string name="confirm">Konfirmi</string>
@@ -168,4 +168,32 @@
     <string name="watch_date">Spektodato</string>
     <string name="watch_date_hint">Lasu malplena se la dato estas nekonata.</string>
     <string name="watch_date_invalid">Enigu validan daton en la formo JJJJ-MM-TT, hodiaŭ aŭ pli frue.</string>
+    <string name="pin_series">Alpingli serion</string>
+    <string name="unpin_series">Depingli serion</string>
+    <string name="series_pinned">Alpinglita</string>
+    <string name="only_pinned">Nur alpinglitaj</string>
+    <string name="pinned_episodes_empty">Neniu elsenda epizodo por spekti el alpinglitaj serioj.</string>
+    <string name="calendar_hide_paused">Kaŝi paŭzigitajn seriojn</string>
+    <string name="watch_statistics">Spektada statistiko</string>
+    <string name="stats_this_month">Epizodoj spektitaj ĉi-monate</string>
+    <string name="stats_total">Ĉiuj spektitaj epizodoj</string>
+    <string name="stats_weekly">Epizodoj laŭ semajno</string>
+    <string name="stats_top_series">Plej spektitaj serioj</string>
+    <string name="backup_preview">Antaŭrigardo de restaŭro</string>
+    <string name="backup_preview_changed">Via kolekto ŝanĝiĝis. Kontrolu la novajn nombrojn antaŭ la restaŭro.</string>
+    <string name="backup_series_added">Serioj aldonotaj</string>
+    <string name="backup_watched_added">Spektomarkoj aldonotaj</string>
+    <string name="backup_dates_filled">Mankantaj datoj plenigotaj</string>
+    <string name="backup_date_conflicts">Malsamaj spektodatoj</string>
+    <string name="backup_merge_dates">Kiam la datoj malsamas, la loka dato restas. La sekurkopio plenigas mankantajn datojn.</string>
+    <string name="backup_series_replaced">Serioj anstataŭigotaj</string>
+    <string name="backup_watched_replaced">Spektomarkoj anstataŭigotaj</string>
+    <string name="backup_series_removed">Serioj forigotaj</string>
+    <string name="backup_watched_removed">Spektomarkoj forigotaj</string>
+    <string name="backup_merge_confirm">Kunfandi datumojn</string>
+    <string name="backup_replace_confirm">Anstataŭigi datumojn</string>
+    <plurals name="calendar_days">
+        <item quantity="one">%d tago</item>
+        <item quantity="other">%d tagoj</item>
+    </plurals>
 </resources>

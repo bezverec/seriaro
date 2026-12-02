@@ -26,8 +26,8 @@ android {
         applicationId = "org.seriaro.android"
         minSdk = minimumAndroidSdk
         targetSdk = 37
-        versionCode = 10
-        versionName = "0.2.8"
+        versionCode = 11
+        versionName = "0.2.9"
         ndk.abiFilters += requestedAbis.get().takeIf { it.isNotEmpty() }?.split(Regex("\\s+"))
             ?: listOf("armeabi-v7a", "arm64-v8a", "x86_64")
     }

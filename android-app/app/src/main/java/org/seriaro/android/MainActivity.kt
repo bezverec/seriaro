@@ -2,6 +2,7 @@ package org.seriaro.android
 
 import android.content.ContextWrapper
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings as AndroidSettings
 import androidx.activity.ComponentActivity
@@ -144,8 +145,6 @@ private val NavigationTab.icon: Int
     }
 
 private enum class PendingAction(val message: Int) {
-    REPLACE_FILE(R.string.confirm_replace),
-    REPLACE_DAV(R.string.confirm_replace),
     UPLOAD_DAV(R.string.confirm_upload),
     UNFOLLOW(R.string.confirm_unfollow),
     MARK_ALL_WATCHED(R.string.confirm_mark_all_watched),
@@ -155,7 +154,7 @@ private enum class PendingAction(val message: Int) {
     WATCH_THROUGH(R.string.confirm_mark_watched_through),
 }
 
-private enum class LibraryPage { FOLLOWING, NEW_EPISODES, WATCH_HISTORY }
+private enum class LibraryPage { FOLLOWING, NEW_EPISODES, WATCH_HISTORY, WATCH_STATISTICS }
 
 @Composable
 private fun TrackerScreen(
@@ -171,6 +170,7 @@ private fun TrackerScreen(
     var libraryPage by rememberSaveable { mutableStateOf(LibraryPage.FOLLOWING) }
     var action by rememberSaveable { mutableStateOf<PendingAction?>(null) }
     var mergeFile by rememberSaveable { mutableStateOf(true) }
+    var backupUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var legacyId by rememberSaveable { mutableStateOf<Long?>(null) }
     var pairingId by rememberSaveable { mutableStateOf<Long?>(null) }
     val legacy = state.dashboard?.following?.firstOrNull { it.series.id.toLong() == legacyId }?.series
@@ -202,6 +202,7 @@ private fun TrackerScreen(
         when (libraryPage) {
             LibraryPage.NEW_EPISODES -> model.loadNewEpisodes()
             LibraryPage.WATCH_HISTORY -> model.loadWatchHistory()
+            LibraryPage.WATCH_STATISTICS -> model.loadWatchStatistics()
             LibraryPage.FOLLOWING -> Unit
         }
     }
@@ -233,19 +234,37 @@ private fun TrackerScreen(
             showDetail -> closeDetail()
             legacy != null -> cancelPairing()
             page != NavigationTab.FOLLOWING -> page = NavigationTab.FOLLOWING
+            libraryPage == LibraryPage.WATCH_STATISTICS -> libraryPage = LibraryPage.WATCH_HISTORY
             libraryPage != LibraryPage.FOLLOWING -> libraryPage = LibraryPage.FOLLOWING
         }
     }
     val context = LocalContext.current
     val exportName = stringResource(R.string.backup_filename)
     val openBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) model.importDocument(uri, mergeFile)
+        backupUri = uri
+    }
+    LaunchedEffect(backupUri, state.busy, hasDashboard) {
+        val uri = backupUri ?: return@LaunchedEffect
+        if (!state.busy && hasDashboard) {
+            backupUri = null
+            model.previewDocument(uri, mergeFile)
+        }
     }
     val createBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) model.exportDocument(uri)
     }
     val notificationSettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         PremiereWorker.checkSoon(context)
+    }
+
+    state.reviewedBackup?.let { backup ->
+        BackupPreviewDialog(
+            backup = backup,
+            enabled = !state.busy,
+            error = state.message?.takeUnless { it.autoDismiss },
+            onDismiss = model::dismissBackupPreview,
+            onRestore = model::restoreReviewedBackup,
+        )
     }
 
     action?.let { pending ->
@@ -260,11 +279,6 @@ private fun TrackerScreen(
                 ActionButton(R.string.confirm, !state.busy, primary = true) {
                     action = null
                     when (pending) {
-                        PendingAction.REPLACE_FILE -> {
-                            mergeFile = false
-                            openBackup.launch(arrayOf("*/*"))
-                        }
-                        PendingAction.REPLACE_DAV -> model.downloadWebDav(merge = false)
                         PendingAction.UPLOAD_DAV -> model.uploadWebDav()
                         PendingAction.MARK_ALL_WATCHED, PendingAction.MARK_ALL_UNWATCHED -> {
                             state.detail?.let { model.setEpisodesWatched(it, null, pending == PendingAction.MARK_ALL_WATCHED) }
@@ -384,6 +398,7 @@ private fun TrackerScreen(
                     enabled = canAct,
                     archived = detailProgress?.archived == true,
                     paused = detailProgress?.paused == true,
+                    pinned = detailProgress?.pinned == true,
                     spoilerFree = dashboard.settings.spoilerFree,
                     premierePolicy = detailProgress?.premierePolicy ?: PremierePolicy.EVERY_EPISODE,
                     focusedEpisode = focusEpisodeNumber?.toUInt()?.takeIf { focusSeriesId == detail.id.toLong() },
@@ -415,14 +430,17 @@ private fun TrackerScreen(
                     },
                     onArchive = { model.setArchived(detail, it) },
                     onPause = { model.setPaused(detail, it) },
+                    onPin = { model.setPinned(detail, it) },
                 )
                 page == NavigationTab.FOLLOWING && libraryPage == LibraryPage.NEW_EPISODES -> NewEpisodesPage(
                     entries = state.newEpisodes,
                     newestFirst = state.newestFirst,
+                    pinnedOnly = state.pinnedOnly,
                     spoilerFree = dashboard.settings.spoilerFree,
                     enabled = canAct,
                     onBack = { libraryPage = LibraryPage.FOLLOWING },
-                    onSort = model::loadNewEpisodes,
+                    onSort = { model.loadNewEpisodes(newestFirst = it) },
+                    onFilter = { model.loadNewEpisodes(pinnedOnly = it) },
                     onOpen = { key ->
                         dashboard.following.firstOrNull { it.series.id == key.seriesId }?.let {
                             openEpisode(it.series, key)
@@ -430,10 +448,17 @@ private fun TrackerScreen(
                     },
                     onWatch = model::markNextWatched,
                 )
+                page == NavigationTab.FOLLOWING && libraryPage == LibraryPage.WATCH_STATISTICS -> WatchStatisticsPage(
+                    statistics = state.watchStatistics,
+                    enabled = canAct,
+                    onBack = { libraryPage = LibraryPage.WATCH_HISTORY },
+                    onRetry = model::loadWatchStatistics,
+                )
                 page == NavigationTab.FOLLOWING && libraryPage == LibraryPage.WATCH_HISTORY -> WatchHistoryPage(
                     state = state,
                     model = model,
                     onBack = { libraryPage = LibraryPage.FOLLOWING },
+                    onStatistics = { libraryPage = LibraryPage.WATCH_STATISTICS },
                 )
                 page == NavigationTab.FOLLOWING -> FollowingPage(
                     series = dashboard.following,
@@ -459,27 +484,30 @@ private fun TrackerScreen(
                     cancelPairing = cancelPairing,
                 )
                 page == NavigationTab.CALENDAR -> CalendarScreen(
-                    dashboard.upcoming, dashboard.settings.spoilerFree, canAct, model::refreshCalendar,
-                ) { id ->
-                    dashboard.following.find { it.series.id == id }?.series?.let(openSeries)
-                }
+                    premieres = dashboard.upcoming,
+                    spoilerFree = dashboard.settings.spoilerFree,
+                    weekOnly = state.calendarWeekOnly,
+                    hidePaused = state.calendarHidePaused,
+                    enabled = canAct,
+                    refresh = model::refreshCalendar,
+                    changeOptions = model::setCalendarOptions,
+                    open = { key ->
+                        dashboard.following.firstOrNull { it.series.id == key.seriesId }?.let {
+                            openEpisode(it.series, key)
+                        }
+                    },
+                )
                 page == NavigationTab.SETTINGS -> SettingsScreen(
                     settings = dashboard.settings,
                     state = state,
                     model = model,
                     onExport = { createBackup.launch(exportName) },
                     onImport = { merge ->
-                        if (merge) {
-                            mergeFile = true
-                            openBackup.launch(arrayOf("*/*"))
-                        } else {
-                            action = PendingAction.REPLACE_FILE
-                        }
+                        mergeFile = merge
+                        openBackup.launch(arrayOf("*/*"))
                     },
                     onUpload = { action = PendingAction.UPLOAD_DAV },
-                    onDownload = { merge ->
-                        if (merge) model.downloadWebDav(merge = true) else action = PendingAction.REPLACE_DAV
-                    },
+                    onDownload = model::previewWebDav,
                     onNotifications = {
                         notificationSettings.launch(
                             Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)
