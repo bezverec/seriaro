@@ -54,7 +54,7 @@
     <string name="replace_webdav">Завантажити й замінити</string>
     <string name="about">Про застосунок</string>
     <string name="confirm_title">Підтвердити дію</string>
-    <string name="confirm_replace">Локальні налаштування буде замінено налаштуваннями з копії.</string>
+    <string name="confirm_replace">Локальні налаштування й мітки буде замінено відповідними даними з копії.</string>
     <string name="confirm_upload">Вивантажити резервну копію на збережену WebDAV-адресу? Наявний файл за цією адресою буде замінено.</string>
     <string name="confirm_unfollow">Видалити серіал та його історію переглядів із цього пристрою?</string>
     <string name="confirm">Підтвердити</string>
@@ -202,4 +202,19 @@
         <item quantity="many">%d днів</item>
         <item quantity="other">%d дня</item>
     </plurals>
+    <string name="manage_labels">Керувати мітками</string>
+    <string name="label_create">Створити мітку</string>
+    <string name="label_rename">Перейменувати мітку</string>
+    <string name="label_delete">Видалити мітку</string>
+    <string name="label_delete_confirm">Видалити мітку %1$s з бібліотеки?</string>
+    <string name="labels_empty">Міток ще немає.</string>
+    <string name="series_labels">Мітки серіалу</string>
+    <string name="label_name">Назва мітки</string>
+    <string name="label_filter">Мітка · %1$s</string>
+    <string name="label_filter_all">Усі мітки</string>
+    <string name="labeled_episodes_empty">Немає епізодів, що відповідають цій мітці та вибраним фільтрам.</string>
+    <string name="status_watch_undone">Зміну в історії перегляду скасовано.</string>
+    <string name="error_undo_unavailable">Історія перегляду цього серіалу вже змінилася. Попередню дію більше не можна скасувати.</string>
+    <string name="error_label_name">Введіть назву мітки від 1 до 50 символів без керівних символів.</string>
+    <string name="error_duplicate_label">Мітка з такою назвою вже є.</string>
 </resources>

@@ -3,6 +3,8 @@ package org.seriaro.android
 import android.app.Application
 import android.content.Context
 import android.content.res.Configuration
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import org.seriaro.core.Language
 import org.seriaro.core.Tracker
 import java.time.LocalDate
@@ -14,6 +16,10 @@ class TrackerApplication : Application() {
     }
     internal val secrets by lazy { SecretStore(this) }
     internal val premiereNotificationLock = Any()
+    internal val notificationWatchUpdates = MutableSharedFlow<Unit>(
+        replay = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
 }
 
 internal fun localDate(): String = LocalDate.now().toString()

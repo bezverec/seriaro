@@ -154,7 +154,7 @@ private enum class PendingAction(val message: Int) {
     WATCH_THROUGH(R.string.confirm_mark_watched_through),
 }
 
-private enum class LibraryPage { FOLLOWING, NEW_EPISODES, WATCH_HISTORY, WATCH_STATISTICS }
+private enum class LibraryPage { FOLLOWING, NEW_EPISODES, WATCH_HISTORY, WATCH_STATISTICS, LABELS }
 
 @Composable
 private fun TrackerScreen(
@@ -167,6 +167,7 @@ private fun TrackerScreen(
     var pairingOrigin by rememberSaveable { mutableStateOf(NavigationTab.FOLLOWING) }
     var followingQuery by rememberSaveable { mutableStateOf("") }
     var followingFilter by rememberSaveable { mutableStateOf(FollowingFilter.ACTIVE) }
+    var followingLabel by rememberSaveable { mutableStateOf<Long?>(null) }
     var libraryPage by rememberSaveable { mutableStateOf(LibraryPage.FOLLOWING) }
     var action by rememberSaveable { mutableStateOf<PendingAction?>(null) }
     var mergeFile by rememberSaveable { mutableStateOf(true) }
@@ -203,7 +204,7 @@ private fun TrackerScreen(
             LibraryPage.NEW_EPISODES -> model.loadNewEpisodes()
             LibraryPage.WATCH_HISTORY -> model.loadWatchHistory()
             LibraryPage.WATCH_STATISTICS -> model.loadWatchStatistics()
-            LibraryPage.FOLLOWING -> Unit
+            LibraryPage.FOLLOWING, LibraryPage.LABELS -> Unit
         }
     }
     LaunchedEffect(episodeLink, state.dashboard, state.busy) {
@@ -372,7 +373,7 @@ private fun TrackerScreen(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
             state.message?.let { message ->
-                StatusMessageBanner(message, !state.busy, model::dismissMessage, model::undoNextWatched)
+                StatusMessageBanner(message, !state.busy, model::dismissMessage, model::undoWatchChange)
             }
 
             val dashboard = state.dashboard
@@ -399,6 +400,9 @@ private fun TrackerScreen(
                     archived = detailProgress?.archived == true,
                     paused = detailProgress?.paused == true,
                     pinned = detailProgress?.pinned == true,
+                    labels = dashboard.labels,
+                    labelIds = detailProgress?.labelIds.orEmpty(),
+                    onLabelChanged = { id, assigned -> model.setSeriesLabel(detail, id, assigned) },
                     spoilerFree = dashboard.settings.spoilerFree,
                     premierePolicy = detailProgress?.premierePolicy ?: PremierePolicy.EVERY_EPISODE,
                     focusedEpisode = focusEpisodeNumber?.toUInt()?.takeIf { focusSeriesId == detail.id.toLong() },
@@ -436,6 +440,9 @@ private fun TrackerScreen(
                     entries = state.newEpisodes,
                     newestFirst = state.newestFirst,
                     pinnedOnly = state.pinnedOnly,
+                    labels = dashboard.labels,
+                    labelId = state.queueLabel,
+                    onLabelFilter = { model.loadNewEpisodes(labelId = it) },
                     spoilerFree = dashboard.settings.spoilerFree,
                     enabled = canAct,
                     onBack = { libraryPage = LibraryPage.FOLLOWING },
@@ -460,6 +467,13 @@ private fun TrackerScreen(
                     onBack = { libraryPage = LibraryPage.FOLLOWING },
                     onStatistics = { libraryPage = LibraryPage.WATCH_STATISTICS },
                 )
+                page == NavigationTab.FOLLOWING && libraryPage == LibraryPage.LABELS -> LabelsPage(
+                    labels = dashboard.labels,
+                    editor = state.labelEditor,
+                    enabled = canAct,
+                    model = model,
+                    onBack = { libraryPage = LibraryPage.FOLLOWING },
+                )
                 page == NavigationTab.FOLLOWING -> FollowingPage(
                     series = dashboard.following,
                     continueWatching = dashboard.continueWatching,
@@ -468,6 +482,10 @@ private fun TrackerScreen(
                     changeQuery = { followingQuery = it },
                     filter = followingFilter,
                     changeFilter = { followingFilter = it },
+                    labels = dashboard.labels,
+                    labelId = followingLabel?.toUInt()?.takeIf { id -> dashboard.labels.any { it.id == id } },
+                    onLabelFilter = { followingLabel = it?.toLong() },
+                    onLabels = { libraryPage = LibraryPage.LABELS },
                     model = model,
                     enabled = canAct,
                     open = openSeries,
@@ -521,6 +539,7 @@ private fun TrackerScreen(
 }
 
 private const val STATUS_MESSAGE_TIMEOUT_MILLIS = 5_000L
+private const val UNDO_TIMEOUT_MILLIS = 8_000L
 
 @Composable
 private fun StatusMessageBanner(
@@ -534,11 +553,12 @@ private fun StatusMessageBanner(
     val dismiss by rememberUpdatedState(onDismiss)
     LaunchedEffect(message, accessibility, lifecycle) {
         if (!message.autoDismiss) return@LaunchedEffect
+        val baseTimeout = if (message.canUndo) UNDO_TIMEOUT_MILLIS else STATUS_MESSAGE_TIMEOUT_MILLIS
         val timeout = accessibility?.calculateRecommendedTimeoutMillis(
-            STATUS_MESSAGE_TIMEOUT_MILLIS,
+            baseTimeout,
             containsText = true,
             containsControls = true,
-        ) ?: STATUS_MESSAGE_TIMEOUT_MILLIS
+        ) ?: baseTimeout
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             delay(timeout)
             dismiss(message)
@@ -553,7 +573,7 @@ private fun StatusMessageBanner(
             stringResource(message.text),
             Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
         )
-        if (message.undoWatched != null) {
+        if (message.canUndo) {
             ActionButton(R.string.undo_action, enabled) { onUndo(message) }
         } else {
             ActionButton(R.string.dismiss) { onDismiss(message) }

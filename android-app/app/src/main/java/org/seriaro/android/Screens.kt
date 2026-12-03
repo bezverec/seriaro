@@ -67,6 +67,7 @@ import org.seriaro.core.Premiere
 import org.seriaro.core.PremierePolicy
 import org.seriaro.core.Series
 import org.seriaro.core.SeriesProgress
+import org.seriaro.core.SeriesLabel
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -127,6 +128,10 @@ internal fun FollowingPage(
     changeQuery: (String) -> Unit,
     filter: FollowingFilter,
     changeFilter: (FollowingFilter) -> Unit,
+    labels: List<SeriesLabel>,
+    labelId: UInt?,
+    onLabelFilter: (UInt?) -> Unit,
+    onLabels: () -> Unit,
     model: TrackerViewModel,
     enabled: Boolean,
     open: (Series) -> Unit,
@@ -135,15 +140,17 @@ internal fun FollowingPage(
     onWatchHistory: () -> Unit,
 ) {
     val nextBySeries = remember(continueWatching) { continueWatching.associateBy { it.episode.seriesId } }
-    val visible by produceState<List<SeriesProgress>?>(null, series, query, filter) {
-        value = model.filteredFollowing(series, query, filter)
+    val visible by produceState<List<SeriesProgress>?>(null, series, query, filter, labelId) {
+        value = model.filteredFollowing(series, query, filter, labelId)
     }
+    val labelsById = remember(labels) { labels.associateBy { it.id } }
     LazyColumn(contentPadding = screenPadding, verticalArrangement = screenSpacing) {
         item {
             SectionHeading(R.string.nav_following)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 ActionButton(R.string.new_episodes, enabled, onClick = onNewEpisodes)
                 ActionButton(R.string.watch_history, enabled, onClick = onWatchHistory)
+                ActionButton(R.string.manage_labels, enabled, onClick = onLabels)
             }
         }
         if (series.isEmpty()) {
@@ -170,9 +177,10 @@ internal fun FollowingPage(
                         ActionButton(choice.label, primary = filter == choice) { changeFilter(choice) }
                     }
                 }
+                LabelFilter(labels, labelId, enabled, onLabelFilter)
             }
             if (visible?.isEmpty() == true) item {
-                val empty = if (filter == FollowingFilter.ARCHIVED && query.isBlank()) {
+                val empty = if (filter == FollowingFilter.ARCHIVED && query.isBlank() && labelId == null) {
                     R.string.following_archive_empty
                 } else {
                     R.string.following_filter_empty
@@ -188,6 +196,8 @@ internal fun FollowingPage(
                     if (progress.archived) Subtle(stringResource(R.string.archived))
                     if (progress.paused) Subtle(stringResource(R.string.following_paused))
                     if (progress.pinned) Subtle(stringResource(R.string.series_pinned))
+                    val names = progress.labelIds.mapNotNull { labelsById[it]?.name }
+                    if (names.isNotEmpty()) Subtle(names.joinToString(" · "))
                     val count = progress.watchedCount.toInt()
                     Subtle(pluralStringResource(R.plurals.watched_count, count, count, progress.episodeCount.toInt()))
                     val fraction = if (progress.episodeCount == 0u) 0f
@@ -342,6 +352,9 @@ internal fun SeriesDetail(
     archived: Boolean,
     paused: Boolean,
     pinned: Boolean,
+    labels: List<SeriesLabel>,
+    labelIds: List<UInt>,
+    onLabelChanged: (UInt, Boolean) -> Unit,
     spoilerFree: Boolean,
     premierePolicy: PremierePolicy,
     focusedEpisode: UInt?,
@@ -415,6 +428,7 @@ internal fun SeriesDetail(
             ActionButton(if (pinned) R.string.unpin_series else R.string.pin_series, enabled) {
                 onPin(!pinned)
             }
+            AssignSeriesLabels(labels, labelIds, enabled, onLabelChanged)
             Subtle(stringResource(R.string.notifications))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 PremierePolicy.entries.forEach { policy ->

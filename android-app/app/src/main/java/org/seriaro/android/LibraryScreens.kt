@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import org.seriaro.core.Episode
 import org.seriaro.core.EpisodeKey
 import org.seriaro.core.NextEpisode
+import org.seriaro.core.SeriesLabel
 import org.seriaro.core.WatchHistoryEntry
 import org.seriaro.core.WatchHistoryFilter
 
@@ -34,6 +35,9 @@ internal fun NewEpisodesPage(
     entries: List<NextEpisode>?,
     newestFirst: Boolean,
     pinnedOnly: Boolean,
+    labels: List<SeriesLabel>,
+    labelId: UInt?,
+    onLabelFilter: (UInt?) -> Unit,
     spoilerFree: Boolean,
     enabled: Boolean,
     onBack: () -> Unit,
@@ -54,6 +58,7 @@ internal fun NewEpisodesPage(
                     if (newestFirst) onSort(false)
                 }
                 ActionButton(R.string.only_pinned, enabled, primary = pinnedOnly) { onFilter(!pinnedOnly) }
+                LabelFilter(labels, labelId, enabled, onLabelFilter)
             }
         }
         if (entries == null) {
@@ -63,7 +68,11 @@ internal fun NewEpisodesPage(
             }
         } else if (entries.isEmpty()) {
             item {
-                val emptyMessage = if (pinnedOnly) R.string.pinned_episodes_empty else R.string.new_episodes_empty
+                val emptyMessage = when {
+                    labelId != null -> R.string.labeled_episodes_empty
+                    pinnedOnly -> R.string.pinned_episodes_empty
+                    else -> R.string.new_episodes_empty
+                }
                 BorderedPanel { Subtle(stringResource(emptyMessage)) }
             }
         }

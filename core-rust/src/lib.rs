@@ -1,9 +1,11 @@
 mod http;
+mod labels;
 mod store;
 mod tvmaze;
 mod webdav;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use chrono::{Datelike, Days, NaiveDate};
 use serde::{Deserialize, Serialize};
@@ -40,6 +42,12 @@ pub enum CoreError {
     InvalidWebDavUrl,
     #[error("Request exceeded the supported data size")]
     FileTooLarge,
+    #[error("The watch history changed after this action")]
+    UndoUnavailable,
+    #[error("A label name must contain 1 to 50 characters")]
+    InvalidLabel,
+    #[error("A label with this name already exists")]
+    DuplicateLabel,
 }
 
 impl From<rusqlite::Error> for CoreError {
@@ -168,6 +176,7 @@ pub struct SeriesProgress {
     pub archived: bool,
     pub paused: bool,
     pub pinned: bool,
+    pub label_ids: Vec<u32>,
     pub premiere_policy: PremierePolicy,
 }
 
@@ -203,6 +212,16 @@ pub fn filter_following(
     query: String,
     filter: FollowingFilter,
 ) -> Vec<SeriesProgress> {
+    filter_following_with_label(entries, query, filter, None)
+}
+
+#[uniffi::export]
+pub fn filter_following_with_label(
+    entries: Vec<SeriesProgress>,
+    query: String,
+    filter: FollowingFilter,
+    label_id: Option<u32>,
+) -> Vec<SeriesProgress> {
     let query = query.trim().to_lowercase();
     entries
         .into_iter()
@@ -219,6 +238,7 @@ pub fn filter_following(
             };
             matches_filter
                 && (query.is_empty() || entry.series.name.to_lowercase().contains(&query))
+                && label_id.is_none_or(|id| entry.label_ids.contains(&id))
         })
         .collect()
 }
@@ -236,6 +256,21 @@ pub struct Dashboard {
     pub following: Vec<SeriesProgress>,
     pub upcoming: Vec<Premiere>,
     pub continue_watching: Vec<NextEpisode>,
+    pub labels: Vec<SeriesLabel>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SeriesLabel {
+    pub id: u32,
+    pub name: String,
+}
+
+#[derive(uniffi::Object)]
+pub struct BulkWatchUndo {
+    series_id: u32,
+    revision: Vec<u8>,
+    marked: bool,
+    episodes: Vec<(u32, u32, Option<String>)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash, uniffi::Record)]
@@ -429,6 +464,18 @@ impl Tracker {
             .new_episodes_filtered(&today, newest_first, pinned_only)
     }
 
+    pub fn new_episodes_with_label(
+        &self,
+        today: String,
+        newest_first: bool,
+        pinned_only: bool,
+        label_id: Option<u32>,
+    ) -> Result<Vec<NextEpisode>> {
+        parse_date(&today)?;
+        self.store
+            .new_episodes_with_label(&today, newest_first, pinned_only, label_id)
+    }
+
     pub fn watch_history(
         &self,
         today: String,
@@ -485,6 +532,50 @@ impl Tracker {
     pub fn mark_watched_through_on(&self, key: EpisodeKey, today: String) -> Result<()> {
         parse_date(&today)?;
         self.store.mark_watched_through(&key, Some(&today))
+    }
+
+    pub fn mark_watched_through_with_undo(
+        &self,
+        key: EpisodeKey,
+        today: String,
+    ) -> Result<Option<Arc<BulkWatchUndo>>> {
+        parse_date(&today)?;
+        self.store
+            .change_watched_through(&key, Some(&today))
+            .map(|undo| undo.map(Arc::new))
+    }
+
+    pub fn set_episodes_watched_with_undo(
+        &self,
+        id: u32,
+        season: Option<u32>,
+        watched: bool,
+        today: String,
+    ) -> Result<Option<Arc<BulkWatchUndo>>> {
+        parse_date(&today)?;
+        self.store
+            .change_watched(id, season, watched, Some(&today))
+            .map(|undo| undo.map(Arc::new))
+    }
+
+    pub fn undo_bulk_watch(&self, undo: Arc<BulkWatchUndo>) -> Result<()> {
+        self.store.undo_bulk_watch(&undo)
+    }
+
+    pub fn create_label(&self, name: String) -> Result<()> {
+        self.store.create_label(&name)
+    }
+
+    pub fn rename_label(&self, id: u32, name: String) -> Result<()> {
+        self.store.rename_label(id, &name)
+    }
+
+    pub fn delete_label(&self, id: u32) -> Result<()> {
+        self.store.delete_label(id)
+    }
+
+    pub fn set_series_label(&self, series_id: u32, label_id: u32, assigned: bool) -> Result<()> {
+        self.store.set_series_label(series_id, label_id, assigned)
     }
 
     pub fn set_premiere_policy(&self, id: u32, policy: PremierePolicy) -> Result<()> {

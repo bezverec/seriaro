@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.os.Build
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -76,6 +77,14 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
             val episode = premiere.episode
             val key = EpisodeKey(episode.seriesId, episode.season, episode.number)
             val launch = PendingIntent.getActivity(app, 0, episodeIntent(app, key), PendingIntent.FLAG_IMMUTABLE)
+            val markWatched = PendingIntent.getBroadcast(
+                app, 0, markWatchedIntent(app, key), PendingIntent.FLAG_IMMUTABLE,
+            )
+            val watchAction = Notification.Action.Builder(
+                Icon.createWithResource(context, android.R.drawable.checkbox_on_background),
+                context.getString(R.string.mark_watched),
+                markWatched,
+            ).build()
             val code = context.getString(R.string.episode_code, episode.season.toInt(), episode.number.toInt())
             val episodeText = if (settings.spoilerFree) {
                 code
@@ -88,6 +97,7 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
                 .setContentTitle(context.getString(R.string.notification_title, premiere.seriesName))
                 .setContentText(episodeText)
                 .setContentIntent(launch)
+                .addAction(watchAction)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -120,6 +130,14 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
             val manager = app.getSystemService(NotificationManager::class.java)
             manager.activeNotifications
                 .filter { it.tag?.split('-')?.getOrNull(3)?.toUIntOrNull() == id }
+                .forEach { manager.cancel(it.tag, it.id) }
+        }
+
+        fun cancelForEpisode(app: TrackerApplication, key: EpisodeKey) {
+            val manager = app.getSystemService(NotificationManager::class.java)
+            val suffix = "-${key.seriesId}-${key.season}-${key.number}"
+            manager.activeNotifications
+                .filter { it.notification.channelId == CHANNEL_ID && it.tag?.endsWith(suffix) == true }
                 .forEach { manager.cancel(it.tag, it.id) }
         }
 

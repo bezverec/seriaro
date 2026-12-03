@@ -54,7 +54,7 @@
     <string name="replace_webdav">Elŝuti kaj anstataŭigi</string>
     <string name="about">Pri la aplikaĵo</string>
     <string name="confirm_title">Konfirmi la agon</string>
-    <string name="confirm_replace">La lokaj agordoj estos anstataŭigitaj per la agordoj de la sekurkopio.</string>
+    <string name="confirm_replace">La lokaj agordoj kaj etikedoj estos anstataŭigitaj per tiuj de la sekurkopio.</string>
     <string name="confirm_upload">Ĉu alŝuti la rezervan kopion al la konservita WebDAV-adreso? Ĝi anstataŭigos ĉiun dosieron ĉe tiu adreso.</string>
     <string name="confirm_unfollow">Ĉu forigi la serion kaj ĝian spektohistorion de ĉi tiu aparato?</string>
     <string name="confirm">Konfirmi</string>
@@ -196,4 +196,19 @@
         <item quantity="one">%d tago</item>
         <item quantity="other">%d tagoj</item>
     </plurals>
+    <string name="manage_labels">Administri etikedojn</string>
+    <string name="label_create">Krei etikedon</string>
+    <string name="label_rename">Renomi etikedon</string>
+    <string name="label_delete">Forigi etikedon</string>
+    <string name="label_delete_confirm">Ĉu forigi la etikedon %1$s el la kolekto?</string>
+    <string name="labels_empty">Ankoraŭ ne estas etikedoj.</string>
+    <string name="series_labels">Etikedoj de la serio</string>
+    <string name="label_name">Nomo de la etikedo</string>
+    <string name="label_filter">Etikedo · %1$s</string>
+    <string name="label_filter_all">Ĉiuj etikedoj</string>
+    <string name="labeled_episodes_empty">Neniu epizodo kongruas kun ĉi tiu etikedo kaj la elektitaj filtriloj.</string>
+    <string name="status_watch_undone">La ŝanĝo de spektado estis malfarita.</string>
+    <string name="error_undo_unavailable">La spektado de ĉi tiu serio intertempe ŝanĝiĝis. La antaŭa ago ne plu estas malfarebla.</string>
+    <string name="error_label_name">Enigu etikednomon de 1 ĝis 50 signoj sen stirsignoj.</string>
+    <string name="error_duplicate_label">Etikedo kun ĉi tiu nomo jam ekzistas.</string>
 </resources>

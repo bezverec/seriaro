@@ -61,7 +61,7 @@
     <string name="replace_webdav">Download and replace</string>
     <string name="about">About</string>
     <string name="confirm_title">Confirm action</string>
-    <string name="confirm_replace">Local settings will be replaced with settings from the backup.</string>
+    <string name="confirm_replace">Local settings and labels will be replaced with those from the backup.</string>
     <string name="confirm_upload">Upload the backup to the saved WebDAV address? This replaces any file already at that address.</string>
     <string name="confirm_unfollow">Remove the series and its watch history from this device?</string>
     <string name="confirm">Confirm</string>
@@ -206,4 +206,19 @@
         <item quantity="one">%d day</item>
         <item quantity="other">%d days</item>
     </plurals>
+    <string name="manage_labels">Manage labels</string>
+    <string name="label_create">Create label</string>
+    <string name="label_rename">Rename label</string>
+    <string name="label_delete">Delete label</string>
+    <string name="label_delete_confirm">Delete the label %1$s from the library?</string>
+    <string name="labels_empty">There are no labels yet.</string>
+    <string name="series_labels">Series labels</string>
+    <string name="label_name">Label name</string>
+    <string name="label_filter">Label · %1$s</string>
+    <string name="label_filter_all">All labels</string>
+    <string name="labeled_episodes_empty">No episodes match this label and the selected filters.</string>
+    <string name="status_watch_undone">Watch history updated.</string>
+    <string name="error_undo_unavailable">This series has newer watch changes. The previous action can no longer be undone.</string>
+    <string name="error_label_name">Enter a label name with 1 to 50 characters and no control characters.</string>
+    <string name="error_duplicate_label">A label with this name already exists.</string>
 </resources>

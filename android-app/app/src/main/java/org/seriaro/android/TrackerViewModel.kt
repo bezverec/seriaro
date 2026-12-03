@@ -12,10 +12,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.seriaro.core.BackupPreview
+import org.seriaro.core.BulkWatchUndo
 import org.seriaro.core.CoreException
 import org.seriaro.core.Dashboard
 import org.seriaro.core.Episode
@@ -24,6 +26,7 @@ import org.seriaro.core.EpisodeState
 import org.seriaro.core.FollowingFilter
 import org.seriaro.core.PremierePolicy
 import org.seriaro.core.SeriesProgress
+import org.seriaro.core.SeriesLabel
 import org.seriaro.core.Series
 import org.seriaro.core.Settings
 import org.seriaro.core.NextEpisode
@@ -31,7 +34,7 @@ import org.seriaro.core.WatchHistoryEntry
 import org.seriaro.core.WatchHistoryFilter
 import org.seriaro.core.WatchStatistics
 import org.seriaro.core.accentUsesDarkText
-import org.seriaro.core.filterFollowing
+import org.seriaro.core.filterFollowingWithLabel
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 
@@ -44,10 +47,16 @@ internal class UiMessage private constructor(
     @StringRes val text: Int,
     val autoDismiss: Boolean,
     val undoWatched: EpisodeKey? = null,
+    val bulkUndo: BulkWatchUndo? = null,
 ) {
+    val canUndo get() = undoWatched != null || bulkUndo != null
+
     companion object {
-        fun status(@StringRes text: Int, undoWatched: EpisodeKey? = null) =
-            UiMessage(text, autoDismiss = true, undoWatched = undoWatched)
+        fun status(
+            @StringRes text: Int,
+            undoWatched: EpisodeKey? = null,
+            bulkUndo: BulkWatchUndo? = null,
+        ) = UiMessage(text, autoDismiss = true, undoWatched = undoWatched, bulkUndo = bulkUndo)
         fun error(@StringRes text: Int) = UiMessage(text, autoDismiss = false)
     }
 }
@@ -58,6 +67,8 @@ internal class ReviewedBackup(
     val preview: BackupPreview,
     val changed: Boolean = false,
 )
+
+internal data class LabelEditor(val label: SeriesLabel?, @StringRes val error: Int? = null)
 
 internal data class ScreenState(
     val dashboard: Dashboard? = null,
@@ -70,6 +81,8 @@ internal data class ScreenState(
     val newEpisodes: List<NextEpisode>? = null,
     val newestFirst: Boolean = true,
     val pinnedOnly: Boolean = false,
+    val queueLabel: UInt? = null,
+    val labelEditor: LabelEditor? = null,
     val calendarWeekOnly: Boolean = false,
     val calendarHidePaused: Boolean = false,
     val watchStatistics: WatchStatistics? = null,
@@ -90,6 +103,12 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
 
     init {
         reload()
+        viewModelScope.launch {
+            app.notificationWatchUpdates.collect {
+                state.first { !it.busy }
+                updateFromLocal()
+            }
+        }
     }
 
     fun reload() = operation {
@@ -145,18 +164,18 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
         snapshot().copy(message = if (marked) UiMessage.status(R.string.status_next_watched, key) else null)
     }
 
-    fun undoNextWatched(message: UiMessage) {
-        val key = message.undoWatched ?: return
-        if (state.value.message !== message) return
+    fun undoWatchChange(message: UiMessage) {
+        if (state.value.message !== message || !message.canUndo) return
         operation {
-            app.tracker.setWatched(key, false)
-            snapshot()
+            message.bulkUndo?.let(app.tracker::undoBulkWatch)
+            message.undoWatched?.let { app.tracker.setWatched(it, false) }
+            snapshot().copy(message = UiMessage.status(R.string.status_watch_undone))
         }
     }
 
     fun markWatchedThrough(key: EpisodeKey) = operation {
-        app.tracker.markWatchedThroughOn(key, localDate())
-        snapshot().copy(message = UiMessage.status(R.string.status_watched_through))
+        val undo = app.tracker.markWatchedThroughWithUndo(key, localDate())
+        snapshot().copy(message = UiMessage.status(R.string.status_watched_through, bulkUndo = undo))
     }
 
     fun setPremierePolicy(series: Series, policy: PremierePolicy) = operation {
@@ -169,13 +188,13 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
     }
 
     fun setEpisodesWatched(series: Series, season: UInt?, watched: Boolean) = operation {
-        app.tracker.setEpisodesWatchedOn(series.id, season, watched, localDate())
+        val undo = app.tracker.setEpisodesWatchedWithUndo(series.id, season, watched, localDate())
         val status = if (season == null) {
             if (watched) R.string.status_marked_all_watched else R.string.status_marked_all_unwatched
         } else {
             if (watched) R.string.status_marked_season_watched else R.string.status_marked_season_unwatched
         }
-        snapshot().copy(message = UiMessage.status(status))
+        snapshot().copy(message = UiMessage.status(status, bulkUndo = undo))
     }
 
     fun setArchived(series: Series, archived: Boolean) = operation {
@@ -196,12 +215,43 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
     fun loadNewEpisodes(
         newestFirst: Boolean = state.value.newestFirst,
         pinnedOnly: Boolean = state.value.pinnedOnly,
+        labelId: UInt? = state.value.queueLabel,
     ) = operation {
         copy(
-            newEpisodes = app.tracker.newEpisodesFiltered(localDate(), newestFirst, pinnedOnly),
+            newEpisodes = app.tracker.newEpisodesWithLabel(localDate(), newestFirst, pinnedOnly, labelId),
             newestFirst = newestFirst,
             pinnedOnly = pinnedOnly,
+            queueLabel = labelId,
         )
+    }
+
+    fun editLabel(label: SeriesLabel?) = mutable.update {
+        if (it.busy) it else it.copy(labelEditor = LabelEditor(label))
+    }
+
+    fun dismissLabelEditor() = mutable.update {
+        if (it.busy) it else it.copy(labelEditor = null)
+    }
+
+    fun saveLabel(name: String) = operation {
+        val editor = labelEditor ?: return@operation this
+        try {
+            val label = editor.label
+            if (label == null) app.tracker.createLabel(name) else app.tracker.renameLabel(label.id, name)
+            snapshot().copy(labelEditor = null)
+        } catch (error: CoreException) {
+            copy(labelEditor = editor.copy(error = errorMessage(error)))
+        }
+    }
+
+    fun deleteLabel(label: SeriesLabel) = operation {
+        app.tracker.deleteLabel(label.id)
+        snapshot()
+    }
+
+    fun setSeriesLabel(series: Series, labelId: UInt, assigned: Boolean) = operation {
+        app.tracker.setSeriesLabel(series.id, labelId, assigned)
+        snapshot()
     }
 
     fun setCalendarOptions(weekOnly: Boolean, hidePaused: Boolean) = operation {
@@ -233,8 +283,12 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
-    suspend fun filteredFollowing(entries: List<SeriesProgress>, query: String, filter: FollowingFilter) =
-        withContext(Dispatchers.Default) { filterFollowing(entries, query, filter) }
+    suspend fun filteredFollowing(
+        entries: List<SeriesProgress>,
+        query: String,
+        filter: FollowingFilter,
+        labelId: UInt?,
+    ) = withContext(Dispatchers.Default) { filterFollowingWithLabel(entries, query, filter, labelId) }
 
     suspend fun loadPoster(series: Series): ImageBitmap? = withContext(Dispatchers.IO) {
         try {
@@ -385,13 +439,18 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
         val today = localDate()
         val updated = app.tracker.dashboardWithCalendar(today, calendarWeekOnly, calendarHidePaused)
         val updatedDetail = updated.following.firstOrNull { it.series.id == preferredDetail?.id }?.series
+        val activeQueueLabel = queueLabel?.takeIf { id -> updated.labels.any { it.id == id } }
         return copy(
             dashboard = updated,
             darkAccentText = accentUsesDarkText(updated.settings.theme.accentHex),
             detail = updatedDetail,
             episodes = updatedDetail?.let { app.tracker.episodes(it.id) }.orEmpty(),
             watchedSeasons = updatedDetail?.let { app.tracker.watchedSeasons(it.id) }.orEmpty(),
-            newEpisodes = newEpisodes?.let { app.tracker.newEpisodesFiltered(today, newestFirst, pinnedOnly) },
+            queueLabel = activeQueueLabel,
+            watchStatistics = watchStatistics?.let { app.tracker.watchStatistics(today) },
+            newEpisodes = newEpisodes?.let {
+                app.tracker.newEpisodesWithLabel(today, newestFirst, pinnedOnly, activeQueueLabel)
+            },
             watchHistory = watchHistory?.let { app.tracker.watchHistory(today, historyFilter) },
         )
     }
@@ -407,6 +466,9 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
         fun errorMessage(error: Exception): Int = when (error) {
             is CoreException.Database, is CoreException.DatabaseVersion -> R.string.error_database
             is CoreException.InvalidItem, is CoreException.InvalidDate -> R.string.error_item
+            is CoreException.UndoUnavailable -> R.string.error_undo_unavailable
+            is CoreException.InvalidLabel -> R.string.error_label_name
+            is CoreException.DuplicateLabel -> R.string.error_duplicate_label
             is CoreException.IncompleteSeries -> R.string.error_archive_incomplete
             is CoreException.InvalidAccent -> R.string.error_accent
             is CoreException.InvalidBackup -> R.string.error_backup

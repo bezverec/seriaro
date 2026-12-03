@@ -54,7 +54,7 @@
     <string name="replace_webdav">De\' yIHev \'ej yItam</string>
     <string name="about">pat De\'</string>
     <string name="confirm_title">Qu\' yI\'ol</string>
-    <string name="confirm_replace">ghunmeH De\' ngo\' choH De\' polta\'bogh.</string>
+    <string name="confirm_replace">ghunmeH De\' perHommey je choH De\' polta\'bogh.</string>
     <string name="confirm_upload">WebDAV Quv polta\'boghDaq De\' nIb Dalab\'a\'? QuvvamDaq ghItlh tu\'lu\'chugh, ghItlhvetlh tamlu\'.</string>
     <string name="confirm_unfollow">janvamvo\' lut mIr, bejlu\'ta\'bogh lutHommey ta je Dateq\'a\'?</string>
     <string name="confirm">yI\'ol</string>
@@ -193,4 +193,19 @@
     <plurals name="calendar_days">
         <item quantity="other">%d jaj</item>
     </plurals>
+    <string name="manage_labels">perHom tIvu\'</string>
+    <string name="label_create">perHom yIchenmoH</string>
+    <string name="label_rename">perHom pong yIchoH</string>
+    <string name="label_delete">perHom yIteq</string>
+    <string name="label_delete_confirm">tetlhvo\' perHom %1$s Dateq\'a\'?</string>
+    <string name="labels_empty">wej perHom tu\'lu\'.</string>
+    <string name="series_labels">lut mIr perHommey</string>
+    <string name="label_name">perHom pong</string>
+    <string name="label_filter">perHom · %1$s</string>
+    <string name="label_filter_all">perHommey Hoch</string>
+    <string name="labeled_episodes_empty">perHomvam wIvpu\'bogh nejmeH De\' je pab pagh lutHom.</string>
+    <string name="status_watch_undone">bejpu\'ghach choH ruvHa\'lu\'.</string>
+    <string name="error_undo_unavailable">lut mIrvam bejpu\'ghach De\' choHlu\'pu\'. wanI\' vorgh ruvHa\'laHbe\' vay\'.</string>
+    <string name="error_label_name">perHom pongvaD wa\'vo\' vaghmaH ngutlh tIghItlh. Degh SeHmeH yIlo\'Qo\'.</string>
+    <string name="error_duplicate_label">pongvam ghajbogh perHom tu\'lu\'pu\'.</string>
 </resources>
