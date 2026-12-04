@@ -221,4 +221,18 @@
     <string name="error_undo_unavailable">This series has newer watch changes. The previous action can no longer be undone.</string>
     <string name="error_label_name">Enter a label name with 1 to 50 characters and no control characters.</string>
     <string name="error_duplicate_label">A label with this name already exists.</string>
+    <string name="planned_title">Want to watch</string>
+    <string name="planned_empty">Save a series here to watch it later.</string>
+    <string name="save_for_later">Save for later</string>
+    <string name="remove_planned">Remove from list</string>
+    <string name="status_planned">On your Want to watch list</string>
+    <string name="status_removed_from_plan">Removed from Want to watch.</string>
+    <string name="following_caught_up">Caught up</string>
+    <string name="next_premiere_date">Next premiere · %1$s</string>
+    <string name="premiere_date_unknown">No upcoming premiere date in the catalog.</string>
+    <string name="export_calendar_week">Export 7 days</string>
+    <string name="export_calendar_episode">Export premiere</string>
+    <string name="export_watch_history">Export CSV</string>
+    <string name="status_calendar_exported">Calendar exported.</string>
+    <string name="status_history_exported">Watch history exported.</string>
 </resources>

@@ -217,4 +217,18 @@
     <string name="error_undo_unavailable">Zhlédnutí tohoto seriálu se mezitím změnila. Předchozí akci už nelze vrátit.</string>
     <string name="error_label_name">Zadejte název štítku o délce 1 až 50 znaků bez řídicích znaků.</string>
     <string name="error_duplicate_label">Štítek s tímto názvem už existuje.</string>
+    <string name="planned_title">Chci vidět</string>
+    <string name="planned_empty">Sem si můžeš uložit seriál na později.</string>
+    <string name="save_for_later">Uložit na později</string>
+    <string name="remove_planned">Odebrat ze seznamu</string>
+    <string name="status_planned">V seznamu Chci vidět</string>
+    <string name="status_removed_from_plan">Odebráno ze seznamu Chci vidět.</string>
+    <string name="following_caught_up">Dohnáno</string>
+    <string name="next_premiere_date">Další premiéra · %1$s</string>
+    <string name="premiere_date_unknown">V katalogu zatím není termín další premiéry.</string>
+    <string name="export_calendar_week">Exportovat 7 dní</string>
+    <string name="export_calendar_episode">Exportovat premiéru</string>
+    <string name="export_watch_history">Exportovat CSV</string>
+    <string name="status_calendar_exported">Kalendář byl exportován.</string>
+    <string name="status_history_exported">Historie sledování byla exportována.</string>
 </resources>

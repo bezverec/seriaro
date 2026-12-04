@@ -217,4 +217,18 @@
     <string name="error_undo_unavailable">Історія перегляду цього серіалу вже змінилася. Попередню дію більше не можна скасувати.</string>
     <string name="error_label_name">Введіть назву мітки від 1 до 50 символів без керівних символів.</string>
     <string name="error_duplicate_label">Мітка з такою назвою вже є.</string>
+    <string name="planned_title">Хочу подивитися</string>
+    <string name="planned_empty">Зберігайте тут серіали для перегляду пізніше.</string>
+    <string name="save_for_later">Зберегти на потім</string>
+    <string name="remove_planned">Вилучити зі списку</string>
+    <string name="status_planned">У списку «Хочу подивитися»</string>
+    <string name="status_removed_from_plan">Вилучено зі списку «Хочу подивитися».</string>
+    <string name="following_caught_up">Переглянуто всі випущені</string>
+    <string name="next_premiere_date">Наступна прем’єра · %1$s</string>
+    <string name="premiere_date_unknown">У каталозі ще немає дати наступної прем’єри.</string>
+    <string name="export_calendar_week">Експортувати 7 днів</string>
+    <string name="export_calendar_episode">Експортувати прем’єру</string>
+    <string name="export_watch_history">Експортувати CSV</string>
+    <string name="status_calendar_exported">Календар експортовано.</string>
+    <string name="status_history_exported">Історію переглядів експортовано.</string>
 </resources>

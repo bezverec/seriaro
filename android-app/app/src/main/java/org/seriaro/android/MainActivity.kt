@@ -154,7 +154,9 @@ private enum class PendingAction(val message: Int) {
     WATCH_THROUGH(R.string.confirm_mark_watched_through),
 }
 
-private enum class LibraryPage { FOLLOWING, NEW_EPISODES, WATCH_HISTORY, WATCH_STATISTICS, LABELS }
+private enum class LibraryPage { FOLLOWING, NEW_EPISODES, WATCH_HISTORY, WATCH_STATISTICS, LABELS, PLANNED }
+
+private enum class LibraryExport { CALENDAR, HISTORY }
 
 @Composable
 private fun TrackerScreen(
@@ -172,6 +174,10 @@ private fun TrackerScreen(
     var action by rememberSaveable { mutableStateOf<PendingAction?>(null) }
     var mergeFile by rememberSaveable { mutableStateOf(true) }
     var backupUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var libraryExportUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var libraryExport by rememberSaveable { mutableStateOf<LibraryExport?>(null) }
+    var calendarExportEpisode by rememberSaveable { mutableStateOf<LongArray?>(null) }
+    var calendarExportHidePaused by rememberSaveable { mutableStateOf(false) }
     var legacyId by rememberSaveable { mutableStateOf<Long?>(null) }
     var pairingId by rememberSaveable { mutableStateOf<Long?>(null) }
     val legacy = state.dashboard?.following?.firstOrNull { it.series.id.toLong() == legacyId }?.series
@@ -204,7 +210,7 @@ private fun TrackerScreen(
             LibraryPage.NEW_EPISODES -> model.loadNewEpisodes()
             LibraryPage.WATCH_HISTORY -> model.loadWatchHistory()
             LibraryPage.WATCH_STATISTICS -> model.loadWatchStatistics()
-            LibraryPage.FOLLOWING, LibraryPage.LABELS -> Unit
+            LibraryPage.FOLLOWING, LibraryPage.LABELS, LibraryPage.PLANNED -> Unit
         }
     }
     LaunchedEffect(episodeLink, state.dashboard, state.busy) {
@@ -253,6 +259,29 @@ private fun TrackerScreen(
     }
     val createBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) model.exportDocument(uri)
+    }
+    val createCalendar = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/calendar")) { uri ->
+        libraryExport = LibraryExport.CALENDAR
+        libraryExportUri = uri
+    }
+    val createHistoryCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        libraryExport = LibraryExport.HISTORY
+        libraryExportUri = uri
+    }
+    LaunchedEffect(libraryExportUri, libraryExport, state.busy, hasDashboard) {
+        val uri = libraryExportUri ?: return@LaunchedEffect
+        val export = libraryExport ?: return@LaunchedEffect
+        if (!state.busy && hasDashboard) {
+            libraryExportUri = null
+            libraryExport = null
+            when (export) {
+                LibraryExport.CALENDAR -> {
+                    val key = calendarExportEpisode?.let { EpisodeKey(it[0].toUInt(), it[1].toUInt(), it[2].toUInt()) }
+                    model.exportCalendar(uri, key, calendarExportHidePaused)
+                }
+                LibraryExport.HISTORY -> model.exportWatchHistory(uri)
+            }
+        }
     }
     val notificationSettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         PremiereWorker.checkSoon(context)
@@ -466,6 +495,7 @@ private fun TrackerScreen(
                     model = model,
                     onBack = { libraryPage = LibraryPage.FOLLOWING },
                     onStatistics = { libraryPage = LibraryPage.WATCH_STATISTICS },
+                    onExport = { createHistoryCsv.launch("seriaro-watch-history.csv") },
                 )
                 page == NavigationTab.FOLLOWING && libraryPage == LibraryPage.LABELS -> LabelsPage(
                     labels = dashboard.labels,
@@ -473,6 +503,14 @@ private fun TrackerScreen(
                     enabled = canAct,
                     model = model,
                     onBack = { libraryPage = LibraryPage.FOLLOWING },
+                )
+                page == NavigationTab.FOLLOWING && libraryPage == LibraryPage.PLANNED -> PlannedPage(
+                    planned = dashboard.planned,
+                    enabled = canAct,
+                    model = model,
+                    onBack = { libraryPage = LibraryPage.FOLLOWING },
+                    onSearch = { page = NavigationTab.SEARCH },
+                    onFollow = followSeries,
                 )
                 page == NavigationTab.FOLLOWING -> FollowingPage(
                     series = dashboard.following,
@@ -495,6 +533,7 @@ private fun TrackerScreen(
                     },
                     onNewEpisodes = { libraryPage = LibraryPage.NEW_EPISODES },
                     onWatchHistory = { libraryPage = LibraryPage.WATCH_HISTORY },
+                    onPlanned = { libraryPage = LibraryPage.PLANNED },
                 )
                 page == NavigationTab.SEARCH -> SearchScreen(
                     state, model, legacy, openSeries, followSeries,
@@ -509,6 +548,13 @@ private fun TrackerScreen(
                     enabled = canAct,
                     refresh = model::refreshCalendar,
                     changeOptions = model::setCalendarOptions,
+                    onExport = { key ->
+                        calendarExportEpisode = key?.let {
+                            longArrayOf(it.seriesId.toLong(), it.season.toLong(), it.number.toLong())
+                        }
+                        calendarExportHidePaused = state.calendarHidePaused
+                        createCalendar.launch("seriaro-premieres.ics")
+                    },
                     open = { key ->
                         dashboard.following.firstOrNull { it.series.id == key.seriesId }?.let {
                             openEpisode(it.series, key)

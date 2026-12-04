@@ -136,6 +136,16 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
         snapshot(series).copy(message = UiMessage.status(R.string.status_following))
     }
 
+    fun saveForLater(series: Series) = operation {
+        app.tracker.saveForLater(series)
+        snapshot().copy(message = UiMessage.status(R.string.status_planned))
+    }
+
+    fun removePlanned(series: Series) = operation {
+        app.tracker.removePlanned(series.id)
+        snapshot().copy(message = UiMessage.status(R.string.status_removed_from_plan))
+    }
+
     fun relink(legacy: Series, selected: Series) = operation {
         app.tracker.relink(legacy.id, selected.id, localDate())
         snapshot(selected).copy(message = UiMessage.status(R.string.status_linked))
@@ -340,10 +350,23 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
     }
 
     fun exportDocument(uri: Uri) = operation {
-        val data = app.tracker.exportBackup()
+        writeDocument(uri, app.tracker.exportBackup())
+        copy(message = UiMessage.status(R.string.status_exported))
+    }
+
+    fun exportCalendar(uri: Uri, episode: EpisodeKey?, hidePaused: Boolean) = operation {
+        writeDocument(uri, app.tracker.exportCalendar(localDate(), episode, hidePaused))
+        copy(message = UiMessage.status(R.string.status_calendar_exported))
+    }
+
+    fun exportWatchHistory(uri: Uri) = operation {
+        writeDocument(uri, app.tracker.exportWatchHistoryCsv(localDate()))
+        copy(message = UiMessage.status(R.string.status_history_exported))
+    }
+
+    private fun writeDocument(uri: Uri, data: ByteArray) {
         val stream = app.contentResolver.openOutputStream(uri, "wt") ?: throw IOException()
         stream.use { it.write(data) }
-        copy(message = UiMessage.status(R.string.status_exported))
     }
 
     fun previewDocument(uri: Uri, merge: Boolean) = operation {

@@ -211,4 +211,18 @@
     <string name="error_undo_unavailable">La spektado de ĉi tiu serio intertempe ŝanĝiĝis. La antaŭa ago ne plu estas malfarebla.</string>
     <string name="error_label_name">Enigu etikednomon de 1 ĝis 50 signoj sen stirsignoj.</string>
     <string name="error_duplicate_label">Etikedo kun ĉi tiu nomo jam ekzistas.</string>
+    <string name="planned_title">Mi volas spekti</string>
+    <string name="planned_empty">Konservu ĉi tie serion por spekti poste.</string>
+    <string name="save_for_later">Konservi por poste</string>
+    <string name="remove_planned">Forigi el la listo</string>
+    <string name="status_planned">En la listo Mi volas spekti</string>
+    <string name="status_removed_from_plan">Forigita el la listo Mi volas spekti.</string>
+    <string name="following_caught_up">Ĝisdata</string>
+    <string name="next_premiere_date">Sekva premiero · %1$s</string>
+    <string name="premiere_date_unknown">La katalogo ankoraŭ ne havas daton por sekva premiero.</string>
+    <string name="export_calendar_week">Eksporti sep tagojn</string>
+    <string name="export_calendar_episode">Eksporti premieron</string>
+    <string name="export_watch_history">Eksporti CSV</string>
+    <string name="status_calendar_exported">La kalendaro estis eksportita.</string>
+    <string name="status_history_exported">La spektada historio estis eksportita.</string>
 </resources>

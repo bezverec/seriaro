@@ -1,3 +1,4 @@
+mod exports;
 mod http;
 mod labels;
 mod store;
@@ -176,6 +177,8 @@ pub struct SeriesProgress {
     pub archived: bool,
     pub paused: bool,
     pub pinned: bool,
+    pub caught_up: bool,
+    pub next_premiere: Option<String>,
     pub label_ids: Vec<u32>,
     pub premiere_policy: PremierePolicy,
 }
@@ -204,6 +207,7 @@ pub enum FollowingFilter {
     Archived,
     All,
     Paused,
+    CaughtUp,
 }
 
 #[uniffi::export]
@@ -234,6 +238,7 @@ pub fn filter_following_with_label(
                 FollowingFilter::Completed => active && complete,
                 FollowingFilter::Archived => entry.archived,
                 FollowingFilter::Paused => !entry.archived && entry.paused,
+                FollowingFilter::CaughtUp => active && entry.caught_up,
                 FollowingFilter::All => true,
             };
             matches_filter
@@ -254,6 +259,7 @@ pub struct Premiere {
 pub struct Dashboard {
     pub settings: Settings,
     pub following: Vec<SeriesProgress>,
+    pub planned: Vec<Series>,
     pub upcoming: Vec<Premiere>,
     pub continue_watching: Vec<NextEpisode>,
     pub labels: Vec<SeriesLabel>,
@@ -341,11 +347,18 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+impl Series {
+    fn validate(&self) -> Result<()> {
+        if self.id == 0 || self.name.trim().is_empty() || !valid_air_date(&self.first_air_date) {
+            return Err(CoreError::InvalidItem);
+        }
+        Ok(())
+    }
+}
+
 impl Catalog {
     fn validate(&self) -> Result<()> {
-        let valid_series = self.series.id > 0
-            && !self.series.name.trim().is_empty()
-            && valid_air_date(&self.series.first_air_date);
+        self.series.validate()?;
         let mut seen = std::collections::HashSet::new();
         let valid_episodes = self.episodes.iter().all(|episode| {
             episode.series_id == self.series.id
@@ -353,7 +366,7 @@ impl Catalog {
                 && valid_air_date(&episode.air_date)
                 && seen.insert((episode.season, episode.number))
         });
-        if valid_series && valid_episodes {
+        if valid_episodes {
             Ok(())
         } else {
             Err(CoreError::InvalidItem)
@@ -415,6 +428,18 @@ impl Tracker {
         parse_date(&today)?;
         let catalog = self.catalog.catalog(id)?;
         self.store.save_catalog(&catalog, &today, true)
+    }
+
+    pub fn save_for_later(&self, series: Series) -> Result<()> {
+        if !tvmaze::is_tvmaze(series.id) {
+            return Err(CoreError::InvalidItem);
+        }
+        series.validate()?;
+        self.store.save_for_later(&series)
+    }
+
+    pub fn remove_planned(&self, id: u32) -> Result<()> {
+        self.store.remove_planned(id)
     }
 
     pub fn relink(&self, legacy_id: u32, tvmaze_id: u32, today: String) -> Result<()> {
@@ -678,6 +703,30 @@ impl Tracker {
     pub fn mark_notified(&self, key: EpisodeKey, today: String) -> Result<()> {
         parse_date(&today)?;
         self.store.mark_notified(&key, &today)
+    }
+
+    pub fn export_calendar(
+        &self,
+        today: String,
+        episode: Option<EpisodeKey>,
+        hide_paused: bool,
+    ) -> Result<Vec<u8>> {
+        let start = parse_date(&today)?;
+        let entries = if let Some(key) = episode {
+            vec![self.store.premiere_by_key(&key)?]
+        } else {
+            let end = start
+                .checked_add_days(Days::new(6))
+                .ok_or(CoreError::InvalidDate)?;
+            self.store
+                .calendar_premieres(&today, &end.to_string(), hide_paused)?
+        };
+        exports::calendar(&entries)
+    }
+
+    pub fn export_watch_history_csv(&self, today: String) -> Result<Vec<u8>> {
+        let entries = self.watch_history(today, WatchHistoryFilter::All)?;
+        Ok(exports::watch_history(&entries))
     }
 
     pub fn export_backup(&self) -> Result<Vec<u8>> {

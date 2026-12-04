@@ -100,6 +100,7 @@ internal fun WatchHistoryPage(
     model: TrackerViewModel,
     onBack: () -> Unit,
     onStatistics: () -> Unit,
+    onExport: () -> Unit,
 ) {
     val enabled = !state.busy
     val entries = state.watchHistory
@@ -107,7 +108,10 @@ internal fun WatchHistoryPage(
         item {
             ActionButton(R.string.back, onClick = onBack)
             SectionHeading(R.string.watch_history)
-            ActionButton(R.string.watch_statistics, enabled, onClick = onStatistics)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionButton(R.string.watch_statistics, enabled, onClick = onStatistics)
+                ActionButton(R.string.export_watch_history, enabled, onClick = onExport)
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 WatchHistoryFilter.entries.forEach { filter ->
                     ActionButton(filter.label, enabled, primary = state.historyFilter == filter) {

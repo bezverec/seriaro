@@ -208,4 +208,18 @@
     <string name="error_undo_unavailable">lut mIrvam bejpu\'ghach De\' choHlu\'pu\'. wanI\' vorgh ruvHa\'laHbe\' vay\'.</string>
     <string name="error_label_name">perHom pongvaD wa\'vo\' vaghmaH ngutlh tIghItlh. Degh SeHmeH yIlo\'Qo\'.</string>
     <string name="error_duplicate_label">pongvam ghajbogh perHom tu\'lu\'pu\'.</string>
+    <string name="planned_title">jIbej vIneH</string>
+    <string name="planned_empty">lut mIr DabejmeH pIq naDev yIpol.</string>
+    <string name="save_for_later">pIqvaD yIpol</string>
+    <string name="remove_planned">tetlhvo\' yIteq</string>
+    <string name="status_planned">jIbej vIneH tetlhDaq tu\'lu\'</string>
+    <string name="status_removed_from_plan">jIbej vIneH tetlhvo\' teqlu\'.</string>
+    <string name="following_caught_up">cha\'lu\'ta\'bogh Hoch bejlu\'pu\'</string>
+    <string name="next_premiere_date">cha\'lu\' wa\'DIch veb · %1$s</string>
+    <string name="premiere_date_unknown">jajvetlh ghajbe\' tetlh.</string>
+    <string name="export_calendar_week">Soch jaj tIqol</string>
+    <string name="export_calendar_episode">cha\'lu\' wa\'DIch yIqol</string>
+    <string name="export_watch_history">CSV yIqol</string>
+    <string name="status_calendar_exported">jarDaq ghItlh qolpu\' vay\'.</string>
+    <string name="status_history_exported">bejpu\'ghach tamey qolpu\' vay\'.</string>
 </resources>

@@ -208,4 +208,18 @@
     <string name="error_undo_unavailable">이 시리즈의 시청 기록이 변경되어 이전 작업을 되돌릴 수 없습니다.</string>
     <string name="error_label_name">제어 문자 없이 1~50자의 라벨 이름을 입력하세요.</string>
     <string name="error_duplicate_label">이 이름의 라벨이 이미 있습니다.</string>
+    <string name="planned_title">보고 싶은 시리즈</string>
+    <string name="planned_empty">나중에 볼 시리즈를 여기에 저장하세요.</string>
+    <string name="save_for_later">나중에 보기</string>
+    <string name="remove_planned">목록에서 삭제</string>
+    <string name="status_planned">보고 싶은 시리즈에 저장됨</string>
+    <string name="status_removed_from_plan">보고 싶은 시리즈에서 삭제했습니다.</string>
+    <string name="following_caught_up">방영분 시청 완료</string>
+    <string name="next_premiere_date">다음 첫 방송 · %1$s</string>
+    <string name="premiere_date_unknown">카탈로그에 예정된 첫 방송 날짜가 없습니다.</string>
+    <string name="export_calendar_week">7일 내보내기</string>
+    <string name="export_calendar_episode">첫 방송 내보내기</string>
+    <string name="export_watch_history">CSV 내보내기</string>
+    <string name="status_calendar_exported">캘린더를 내보냈습니다.</string>
+    <string name="status_history_exported">시청 기록을 내보냈습니다.</string>
 </resources>

@@ -138,6 +138,7 @@ internal fun FollowingPage(
     onSearch: () -> Unit,
     onNewEpisodes: () -> Unit,
     onWatchHistory: () -> Unit,
+    onPlanned: () -> Unit,
 ) {
     val nextBySeries = remember(continueWatching) { continueWatching.associateBy { it.episode.seriesId } }
     val visible by produceState<List<SeriesProgress>?>(null, series, query, filter, labelId) {
@@ -151,6 +152,7 @@ internal fun FollowingPage(
                 ActionButton(R.string.new_episodes, enabled, onClick = onNewEpisodes)
                 ActionButton(R.string.watch_history, enabled, onClick = onWatchHistory)
                 ActionButton(R.string.manage_labels, enabled, onClick = onLabels)
+                ActionButton(R.string.planned_title, enabled, onClick = onPlanned)
             }
         }
         if (series.isEmpty()) {
@@ -196,6 +198,14 @@ internal fun FollowingPage(
                     if (progress.archived) Subtle(stringResource(R.string.archived))
                     if (progress.paused) Subtle(stringResource(R.string.following_paused))
                     if (progress.pinned) Subtle(stringResource(R.string.series_pinned))
+                    if (progress.caughtUp && !progress.archived && !progress.paused) {
+                        Subtle(stringResource(R.string.following_caught_up))
+                        val next = progress.nextPremiere
+                        Subtle(
+                            if (next == null) stringResource(R.string.premiere_date_unknown)
+                            else stringResource(R.string.next_premiere_date, dateLabel(next)),
+                        )
+                    }
                     val names = progress.labelIds.mapNotNull { labelsById[it]?.name }
                     if (names.isNotEmpty()) Subtle(names.joinToString(" · "))
                     val count = progress.watchedCount.toInt()
@@ -233,8 +243,43 @@ private val FollowingFilter.label: Int
         FollowingFilter.COMPLETED -> R.string.following_completed
         FollowingFilter.ARCHIVED -> R.string.following_archive
         FollowingFilter.PAUSED -> R.string.following_paused
+        FollowingFilter.CAUGHT_UP -> R.string.following_caught_up
         FollowingFilter.ALL -> R.string.following_all
     }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun PlannedPage(
+    planned: List<Series>,
+    enabled: Boolean,
+    model: TrackerViewModel,
+    onBack: () -> Unit,
+    onSearch: () -> Unit,
+    onFollow: (Series) -> Unit,
+) {
+    LazyColumn(contentPadding = screenPadding, verticalArrangement = screenSpacing) {
+        item {
+            ActionButton(R.string.back, onClick = onBack)
+            SectionHeading(R.string.planned_title)
+            ActionButton(R.string.nav_search, enabled, onClick = onSearch)
+        }
+        if (planned.isEmpty()) item {
+            BorderedPanel { Subtle(stringResource(R.string.planned_empty)) }
+        }
+        items(planned, key = { it.id.toLong() }) { series ->
+            BorderedPanel {
+                SeriesPosterRow(series, model::loadPoster) {
+                    Text(series.name, style = MaterialTheme.typography.titleLarge)
+                    series.firstAirDate?.let { Subtle(dateLabel(it)) }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ActionButton(R.string.follow, enabled, primary = true) { onFollow(series) }
+                        ActionButton(R.string.remove_planned, enabled) { model.removePlanned(series) }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun SeriesPosterRow(
@@ -294,6 +339,7 @@ internal fun SearchScreen(
     }
     val result = state.search
     val following = state.dashboard?.following.orEmpty().map { it.series.id }.toSet()
+    val planned = state.dashboard?.planned.orEmpty().map { it.id }.toSet()
     LazyColumn(contentPadding = screenPadding, verticalArrangement = screenSpacing) {
         item {
             SectionHeading(R.string.nav_search)
@@ -333,6 +379,13 @@ internal fun SearchScreen(
                             legacy != null -> pair(series)
                             isFollowing -> open(series)
                             else -> follow(series)
+                        }
+                    }
+                    if (legacy == null && !isFollowing) {
+                        if (series.id in planned) {
+                            Subtle(stringResource(R.string.status_planned))
+                        } else {
+                            ActionButton(R.string.save_for_later, !state.busy) { model.saveForLater(series) }
                         }
                     }
                 }
@@ -516,6 +569,7 @@ internal fun CalendarScreen(
     enabled: Boolean,
     refresh: () -> Unit,
     changeOptions: (Boolean, Boolean) -> Unit,
+    onExport: (EpisodeKey?) -> Unit,
     open: (EpisodeKey) -> Unit,
 ) {
     LazyColumn(contentPadding = screenPadding, verticalArrangement = screenSpacing) {
@@ -534,6 +588,9 @@ internal fun CalendarScreen(
                     changeOptions(weekOnly, !hidePaused)
                 }
                 ActionButton(R.string.refresh, enabled, onClick = refresh)
+                if (weekOnly && premieres.isNotEmpty()) {
+                    ActionButton(R.string.export_calendar_week, enabled) { onExport(null) }
+                }
             }
         }
         if (premieres.isEmpty()) item {
@@ -547,15 +604,15 @@ internal fun CalendarScreen(
             }
             items(entries, key = { "${it.episode.seriesId}-${it.episode.season}-${it.episode.number}" }) { entry ->
                 val ep = entry.episode
-                BorderedPanel(Modifier.clickable(enabled = enabled) {
-                    open(EpisodeKey(ep.seriesId, ep.season, ep.number))
-                }) {
+                val key = EpisodeKey(ep.seriesId, ep.season, ep.number)
+                BorderedPanel(Modifier.clickable(enabled = enabled) { open(key) }) {
                     Text(entry.seriesName, style = MaterialTheme.typography.titleLarge)
                     EpisodeCode(ep.season, ep.number)
                     if (!spoilerFree || entry.watched) {
                         Text(ep.name.ifBlank { stringResource(R.string.untitled_episode) })
                     }
                     if (entry.watched) Subtle(stringResource(R.string.watched))
+                    ActionButton(R.string.export_calendar_episode, enabled) { onExport(key) }
                 }
             }
         }

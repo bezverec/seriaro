@@ -17,7 +17,7 @@ use crate::{
 
 pub(crate) const MAX_BACKUP_BYTES: usize = 32 * 1024 * 1024;
 const SCHEMA_VERSION: u32 = 1;
-const DB_VERSION: u32 = 6;
+const DB_VERSION: u32 = 7;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL);
@@ -59,6 +59,8 @@ pub(crate) struct Store(Mutex<Connection>);
 struct Backup {
     schema_version: u32,
     following: Vec<Catalog>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    planned: Vec<Series>,
     watched: Vec<EpisodeKey>,
     settings: Settings,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -129,12 +131,19 @@ impl Store {
             "SELECT f.id, f.name, f.overview, f.first_air_date, f.poster_url, f.archived,
                     (SELECT COUNT(*) FROM watched w JOIN episodes USING (series_id, season, number)
                      WHERE w.series_id = f.id),
-                    (SELECT COUNT(*) FROM episodes e WHERE e.series_id = f.id), f.premiere_policy, f.paused, f.pinned
+                    (SELECT COUNT(*) FROM episodes e WHERE e.series_id = f.id),
+                    f.premiere_policy, f.paused, f.pinned,
+                    EXISTS(SELECT 1 FROM episodes e WHERE e.series_id = f.id AND e.air_date < ?1)
+                    AND NOT EXISTS(
+                        SELECT 1 FROM episodes e LEFT JOIN watched USING (series_id, season, number)
+                        WHERE e.series_id = f.id AND e.air_date < ?1 AND watched.series_id IS NULL
+                    ),
+                    (SELECT MIN(air_date) FROM episodes e WHERE e.series_id = f.id AND e.air_date >= ?1)
              FROM following f ORDER BY f.pinned DESC, f.name COLLATE NOCASE, f.id",
         )?;
         let mut label_ids = labels::read_assignments(&conn)?;
         let following = stmt
-            .query_map([], |row| {
+            .query_map([start], |row| {
                 let series = read_series(row)?;
                 Ok(SeriesProgress {
                     label_ids: label_ids.remove(&series.id).unwrap_or_default(),
@@ -145,6 +154,8 @@ impl Store {
                     premiere_policy: read_premiere_policy(row, 8)?,
                     paused: row.get(9)?,
                     pinned: row.get(10)?,
+                    caught_up: row.get(11)?,
+                    next_premiere: row.get(12)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -154,6 +165,7 @@ impl Store {
             upcoming: read_premieres(&conn, start, end, false, hide_paused)?,
             continue_watching: read_next_episodes(&conn, start, u32::MAX)?,
             labels: labels::read(&conn)?,
+            planned: read_planned(&conn)?,
         })
     }
 
@@ -330,6 +342,16 @@ impl Store {
             replace_catalog(&tx, catalog, Some(today))?;
         }
         tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn save_for_later(&self, series: &Series) -> Result<()> {
+        insert_planned(&*self.lock()?, series)
+    }
+
+    pub(crate) fn remove_planned(&self, id: u32) -> Result<()> {
+        self.lock()?
+            .execute("DELETE FROM planned_series WHERE id = ?", [id])?;
         Ok(())
     }
 
@@ -680,6 +702,35 @@ impl Store {
         read_premieres(&conn, start, end, only_pending, false)
     }
 
+    pub(crate) fn premiere_by_key(&self, key: &EpisodeKey) -> Result<Premiere> {
+        self.lock()?
+            .query_row(
+                "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, f.name
+                 FROM episodes e JOIN following f ON f.id = e.series_id
+                 WHERE e.series_id = ?1 AND e.season = ?2 AND e.number = ?3 AND e.air_date IS NOT NULL",
+                params![key.series_id, key.season, key.number],
+                |row| {
+                    Ok(Premiere {
+                        episode: read_episode(row)?,
+                        series_name: row.get(6)?,
+                        watched: false,
+                    })
+                },
+            )
+            .optional()?
+            .ok_or(CoreError::InvalidItem)
+    }
+
+    pub(crate) fn calendar_premieres(
+        &self,
+        start: &str,
+        end: &str,
+        hide_paused: bool,
+    ) -> Result<Vec<Premiere>> {
+        let conn = self.lock()?;
+        read_premieres(&conn, start, end, false, hide_paused)
+    }
+
     pub(crate) fn mark_notified(&self, key: &EpisodeKey, date: &str) -> Result<()> {
         self.lock()?.execute(
             "INSERT OR IGNORE INTO notified(series_id, season, number, air_date)
@@ -758,13 +809,17 @@ impl Store {
             }
             watched.push(key);
         }
+        let planned = read_planned(&conn)?;
         let catalog_attribution = following
             .iter()
-            .any(|item: &Catalog| is_tvmaze(item.series.id))
+            .map(|item: &Catalog| &item.series)
+            .chain(&planned)
+            .any(|series| is_tvmaze(series.id))
             .then(|| CREDIT.to_owned());
         let backup = Backup {
             schema_version: SCHEMA_VERSION,
             following,
+            planned,
             watched,
             settings: read_settings(&conn)?,
             catalog_attribution,
@@ -817,6 +872,7 @@ impl Store {
         if !merge {
             tx.execute("DELETE FROM following", [])?;
             tx.execute("DELETE FROM labels", [])?;
+            tx.execute("DELETE FROM planned_series", [])?;
             write_settings(&tx, &backup.settings)?;
         }
         let preferences: HashMap<_, _> = backup
@@ -867,6 +923,9 @@ impl Store {
             )?;
         }
         labels::restore(&tx, backup.labels)?;
+        for series in backup.planned {
+            insert_planned(&tx, &series)?;
+        }
         tx.commit()?;
         Ok(None)
     }
@@ -912,11 +971,17 @@ fn finish_bulk_watch(
 }
 
 fn read_backup_preview(conn: &Connection, backup: &Backup, merge: bool) -> Result<BackupPreview> {
-    let mut stmt = conn.prepare("SELECT id FROM following")?;
+    let mut stmt =
+        conn.prepare("SELECT id FROM following UNION ALL SELECT id FROM planned_series")?;
     let local_series = stmt
         .query_map([], |row| row.get::<_, u32>(0))?
         .collect::<rusqlite::Result<HashSet<_>>>()?;
-    let incoming_series: HashSet<_> = backup.following.iter().map(|item| item.series.id).collect();
+    let incoming_series: HashSet<_> = backup
+        .following
+        .iter()
+        .map(|item| item.series.id)
+        .chain(backup.planned.iter().map(|series| series.id))
+        .collect();
 
     let mut stmt = conn.prepare("SELECT series_id, season, number, watched_on FROM watched")?;
     let local_watched = stmt
@@ -971,7 +1036,7 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     match version {
         DB_VERSION => return Ok(()),
         0 => tx.execute_batch(SCHEMA_V1)?,
-        1..=5 => {}
+        1..=6 => {}
         _ => return Err(CoreError::DatabaseVersion),
     }
     if version < 2 {
@@ -997,8 +1062,9 @@ fn migrate(conn: &mut Connection) -> Result<()> {
             "ALTER TABLE following ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1));",
         )?;
     }
-    tx.execute_batch(
-        "ALTER TABLE following ADD COLUMN watch_revision BLOB;
+    if version < 6 {
+        tx.execute_batch(
+            "ALTER TABLE following ADD COLUMN watch_revision BLOB;
          CREATE TRIGGER watch_revision_insert AFTER INSERT ON watched BEGIN
              UPDATE following SET watch_revision = randomblob(16) WHERE id = NEW.series_id;
          END;
@@ -1017,6 +1083,16 @@ fn migrate(conn: &mut Connection) -> Result<()> {
              PRIMARY KEY (series_id, label_id)
          );
          CREATE INDEX series_labels_by_label ON series_labels(label_id, series_id);",
+        )?;
+    }
+    tx.execute_batch(
+        "CREATE TABLE planned_series (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            overview TEXT NOT NULL,
+            first_air_date TEXT,
+            poster_url TEXT
+         );",
     )?;
     tx.pragma_update(None, "user_version", DB_VERSION)?;
     tx.commit()?;
@@ -1057,6 +1133,34 @@ fn read_series(row: &Row<'_>) -> rusqlite::Result<Series> {
             .as_deref()
             .and_then(clean_poster_url),
     })
+}
+
+fn read_planned(conn: &Connection) -> Result<Vec<Series>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, name, overview, first_air_date, poster_url
+         FROM planned_series ORDER BY name COLLATE NOCASE, id",
+    )?;
+    let planned = stmt
+        .query_map([], read_series)?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(planned)
+}
+
+fn insert_planned(conn: &Connection, series: &Series) -> Result<()> {
+    let poster = series.poster_url.as_deref().and_then(clean_poster_url);
+    conn.execute(
+        "INSERT INTO planned_series(id, name, overview, first_air_date, poster_url)
+         SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS(SELECT 1 FROM following WHERE id = ?1)
+         ON CONFLICT(id) DO NOTHING",
+        params![
+            series.id,
+            series.name,
+            series.overview,
+            series.first_air_date,
+            poster
+        ],
+    )?;
+    Ok(())
 }
 
 fn read_episode(row: &Row<'_>) -> rusqlite::Result<Episode> {
@@ -1188,6 +1292,7 @@ fn replace_catalog(tx: &Transaction<'_>, catalog: &Catalog, today: Option<&str>)
         params![series.id, series.name, series.overview, series.first_air_date, today, poster, catalog.archived],
     )?;
     tx.execute("DELETE FROM episodes WHERE series_id = ?", [series.id])?;
+    tx.execute("DELETE FROM planned_series WHERE id = ?", [series.id])?;
     insert_episodes(tx, catalog)
 }
 
@@ -1207,6 +1312,7 @@ fn merge_catalog(tx: &Transaction<'_>, catalog: &Catalog) -> Result<()> {
             catalog.archived
         ],
     )?;
+    tx.execute("DELETE FROM planned_series WHERE id = ?", [series.id])?;
     insert_episodes(tx, catalog)
 }
 
@@ -1280,6 +1386,16 @@ fn decode_backup(data: &[u8]) -> Result<Backup> {
     {
         return Err(CoreError::InvalidBackup);
     }
+    let mut planned_ids = HashSet::new();
+    for series in &backup.planned {
+        if !is_tvmaze(series.id)
+            || series.validate().is_err()
+            || seen.contains(&series.id)
+            || !planned_ids.insert(series.id)
+        {
+            return Err(CoreError::InvalidBackup);
+        }
+    }
     labels::validate_backup(&mut backup.labels, &seen)?;
     let watched: HashSet<_> = backup.watched.iter().collect();
     let mut dated = HashSet::new();
@@ -1325,6 +1441,104 @@ mod tests {
             }],
             archived: false,
         }
+    }
+
+    #[test]
+    fn planned_series_keeps_out_of_following_and_is_promoted_on_follow() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        let show = catalog(ID_NAMESPACE + 200);
+        let id = show.series.id;
+        store.save_for_later(&show.series)?;
+        store.save_for_later(&show.series)?;
+        let dashboard = store.dashboard(TODAY, TODAY)?;
+        assert_eq!(dashboard.planned.len(), 1);
+        assert!(dashboard.following.is_empty());
+        assert!(dashboard.upcoming.is_empty());
+        assert!(store.premieres(TODAY, TODAY, true)?.is_empty());
+        assert!(store.new_episodes("2026-11-22", true)?.is_empty());
+
+        let planned_backup = store.export_backup()?;
+        let restored = Store::open(":memory:".into())?;
+        restored.import_backup(&planned_backup, false)?;
+        assert_eq!(restored.export_backup()?, planned_backup);
+        restored.save_catalog(&show, TODAY, true)?;
+        restored.save_for_later(&show.series)?;
+        restored.import_backup(&planned_backup, true)?;
+        let after = restored.dashboard(TODAY, TODAY)?;
+        assert!(after.planned.is_empty());
+        assert_eq!(after.following[0].series.id, id);
+        assert_eq!(after.upcoming.len(), 1);
+
+        store.import_backup(&restored.export_backup()?, true)?;
+        assert!(store.dashboard(TODAY, TODAY)?.planned.is_empty());
+        store.unfollow(id)?;
+        store.save_for_later(&show.series)?;
+        store.remove_planned(id)?;
+        assert!(store.dashboard(TODAY, TODAY)?.planned.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn caught_up_uses_aired_episodes_and_shows_the_next_known_date() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        let mut show = catalog(1);
+        show.episodes[0].air_date = Some("2026-11-20".into());
+        for (number, date) in [(2, None), (3, Some(TODAY)), (4, Some("2027-06-01"))] {
+            show.episodes.push(Episode {
+                number,
+                air_date: date.map(str::to_owned),
+                ..show.episodes[0].clone()
+            });
+        }
+        store.save_catalog(&show, TODAY, true)?;
+        assert!(!store.dashboard(TODAY, TODAY)?.following[0].caught_up);
+        store.set_watched(&KEY, true, Some(TODAY))?;
+        let dashboard = store.dashboard(TODAY, TODAY)?;
+        assert!(dashboard.following[0].caught_up);
+        assert_eq!(dashboard.following[0].next_premiere.as_deref(), Some(TODAY));
+        let next_day = store.dashboard("2026-11-22", "2026-11-22")?;
+        assert!(!next_day.following[0].caught_up);
+        assert_eq!(
+            next_day.following[0].next_premiere.as_deref(),
+            Some("2027-06-01")
+        );
+        store.set_paused(1, true)?;
+        let dashboard = store.dashboard(TODAY, TODAY)?;
+        assert!(crate::filter_following(
+            dashboard.following,
+            String::new(),
+            crate::FollowingFilter::CaughtUp
+        )
+        .is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn version_five_upgrade_keeps_watch_history_and_pins() -> Result<()> {
+        let mut conn = Connection::open_in_memory()?;
+        conn.execute_batch(SCHEMA_V1)?;
+        conn.execute_batch(
+            "ALTER TABLE following ADD COLUMN poster_url TEXT;
+             ALTER TABLE following ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE following ADD COLUMN premiere_policy INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE following ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE following ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE watched ADD COLUMN watched_on TEXT;
+             INSERT INTO following(id, name, overview, pinned) VALUES (1, 'Series', '', 1);
+             INSERT INTO watched(series_id, season, number, watched_on)
+             VALUES (1, 1, 1, '2026-11-19'), (1, 1, 2, NULL);",
+        )?;
+        conn.pragma_update(None, "user_version", 5)?;
+        migrate(&mut conn)?;
+        let store = Store(Mutex::new(conn));
+        let dashboard = store.dashboard(TODAY, TODAY)?;
+        assert!(dashboard.planned.is_empty());
+        assert!(dashboard.following[0].pinned);
+        let history = store.watch_history(None, TODAY, false)?;
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].watched_on.as_deref(), Some("2026-11-19"));
+        assert_eq!(history[1].watched_on, None);
+        Ok(())
     }
 
     #[test]
@@ -1528,6 +1742,16 @@ mod tests {
         let wider = tracker.dashboard_with_calendar(TODAY.into(), false, true)?;
         assert_eq!(wider.upcoming.len(), 3);
         assert_eq!(tracker.check_todays_premieres(TODAY.into())?.len(), 2);
+
+        let week_export = tracker.export_calendar(TODAY.into(), None, true)?;
+        let week_export = String::from_utf8(week_export).map_err(|_| CoreError::InvalidItem)?;
+        assert_eq!(week_export.matches("BEGIN:VEVENT").count(), 2);
+        assert!(week_export.contains("DTSTART;VALUE=DATE:20261127"));
+        let selected = EpisodeKey { number: 3, ..KEY };
+        let single_export = tracker.export_calendar(TODAY.into(), Some(selected), false)?;
+        let single_export = String::from_utf8(single_export).map_err(|_| CoreError::InvalidItem)?;
+        assert_eq!(single_export.matches("BEGIN:VEVENT").count(), 1);
+        assert!(single_export.contains("DTSTART;VALUE=DATE:20261128"));
         Ok(())
     }
 
