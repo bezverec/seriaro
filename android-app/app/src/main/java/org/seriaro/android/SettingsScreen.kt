@@ -133,11 +133,26 @@ internal fun SettingsScreen(
                     }
                 }
             }
+            ActionButton(R.string.premiere_change_notifications, enabled, settings.premiereChangeNotifications) {
+                model.applySettings(settings.copy(premiereChangeNotifications = !settings.premiereChangeNotifications))
+            }
             ActionButton(R.string.notifications_action, enabled, onClick = onNotifications)
         }
         BorderedPanel {
             SettingsHeading(R.string.backup)
             Subtle(stringResource(R.string.backup_hint))
+            state.dashboard?.backupStatus?.let { status ->
+                val savedOn = status.lastSavedOn
+                Subtle(
+                    if (savedOn == null) stringResource(R.string.backup_never_saved)
+                    else stringResource(R.string.backup_last_saved, dateLabel(savedOn)),
+                )
+                if (status.changed) Subtle(stringResource(R.string.backup_changed))
+            }
+            ActionButton(R.string.backup_reminders, enabled, settings.backupReminders) {
+                model.applySettings(settings.copy(backupReminders = !settings.backupReminders))
+            }
+            Subtle(stringResource(R.string.backup_reminders_hint))
             ActionButton(R.string.export_file, enabled, onClick = onExport)
             ActionButton(R.string.merge_file, enabled) { onImport(true) }
             ActionButton(R.string.replace_file, enabled) { onImport(false) }

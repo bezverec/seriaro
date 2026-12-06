@@ -7,17 +7,20 @@ use chrono::{Datelike, Days, NaiveDate};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
+use crate::backup_state;
 use crate::labels::{self, BackupLabel};
+use crate::planning::{self, DeferredEpisode};
 use crate::tvmaze::{catalog_url, clean_poster_url, is_tvmaze, CREDIT, ID_NAMESPACE};
 use crate::{
-    parse_date, validated_settings, BackupPreview, BulkWatchUndo, Catalog, CoreError, Dashboard,
-    Episode, EpisodeKey, EpisodeState, NextEpisode, Premiere, PremierePolicy, Result, Series,
-    SeriesProgress, Settings, WatchHistoryEntry, WatchStatistics, WatchWeek, WatchedSeriesCount,
+    parse_date, validated_settings, BackupExport, BackupPreview, BackupStatus, BulkWatchUndo,
+    Catalog, CoreError, Dashboard, Episode, EpisodeKey, EpisodeState, LibraryAction, NextEpisode,
+    Premiere, PremiereChange, PremierePolicy, Result, Series, SeriesProgress, Settings,
+    WatchHistoryEntry, WatchStatistics, WatchWeek, WatchedSeriesCount,
 };
 
 pub(crate) const MAX_BACKUP_BYTES: usize = 32 * 1024 * 1024;
 const SCHEMA_VERSION: u32 = 1;
-const DB_VERSION: u32 = 7;
+const DB_VERSION: u32 = 8;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL);
@@ -75,6 +78,8 @@ struct Backup {
     pinned_series: Vec<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     labels: Vec<BackupLabel>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    episode_deferrals: Vec<DeferredEpisode>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -163,6 +168,8 @@ impl Store {
             settings: read_settings(&conn)?,
             following,
             upcoming: read_premieres(&conn, start, end, false, hide_paused)?,
+            premiere_changes: planning::recent_changes(&conn, start, hide_paused, false)?,
+            backup_status: backup_state::status(&conn, start)?,
             continue_watching: read_next_episodes(&conn, start, u32::MAX)?,
             labels: labels::read(&conn)?,
             planned: read_planned(&conn)?,
@@ -193,27 +200,51 @@ impl Store {
         pinned_only: bool,
         label_id: Option<u32>,
     ) -> Result<Vec<NextEpisode>> {
+        self.queue(today, newest_first, pinned_only, label_id, false)
+    }
+
+    pub(crate) fn queue(
+        &self,
+        today: &str,
+        newest_first: bool,
+        pinned_only: bool,
+        label_id: Option<u32>,
+        deferred: bool,
+    ) -> Result<Vec<NextEpisode>> {
         let conn = self.lock()?;
         let direction = if newest_first { "DESC" } else { "ASC" };
         let mut stmt = conn.prepare(&format!(
-            "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, f.name
+            "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, f.name, d.until_date
              FROM episodes e JOIN following f ON f.id = e.series_id {WATCHED_JOIN}
-             WHERE e.air_date < ? AND f.archived = 0 AND f.paused = 0 AND w.series_id IS NULL
-               AND (NOT ? OR f.pinned = 1)
+             LEFT JOIN episode_deferrals d ON (d.series_id, d.season, d.number) =
+                  (e.series_id, e.season, e.number) AND d.until_date > ?1
+             WHERE e.air_date < ?1 AND f.archived = 0 AND f.paused = 0 AND w.series_id IS NULL
+               AND (NOT ?2 OR f.pinned = 1)
                AND (?3 IS NULL OR EXISTS(
                    SELECT 1 FROM series_labels sl WHERE sl.series_id = f.id AND sl.label_id = ?3
                ))
-             ORDER BY e.air_date {direction}, f.name COLLATE NOCASE, f.id, e.season, e.number",
+               AND (d.until_date IS NOT NULL) = ?4
+             ORDER BY d.until_date, e.air_date {direction}, f.name COLLATE NOCASE, f.id, e.season, e.number",
         ))?;
         let results = stmt
-            .query_map(params![today, pinned_only, label_id], |row| {
+            .query_map(params![today, pinned_only, label_id, deferred], |row| {
                 Ok(NextEpisode {
                     episode: read_episode(row)?,
                     series_name: row.get(6)?,
+                    deferred_until: row.get(7)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(results)
+    }
+
+    pub(crate) fn set_deferral(
+        &self,
+        key: &EpisodeKey,
+        until: Option<&str>,
+        today: &str,
+    ) -> Result<()> {
+        planning::set_deferral(&*self.lock()?, key, until, today)
     }
 
     pub(crate) fn watch_history(
@@ -338,6 +369,9 @@ impl Store {
             [catalog.series.id],
             |row| row.get::<_, bool>(0),
         )?;
+        if exists {
+            planning::record_changes(&tx, catalog, today)?;
+        }
         if follow || exists {
             replace_catalog(&tx, catalog, Some(today))?;
         }
@@ -356,10 +390,14 @@ impl Store {
     }
 
     pub(crate) fn due(&self, today: &str) -> Result<Vec<u32>> {
+        self.refreshable(Some(today))
+    }
+
+    pub(crate) fn refreshable(&self, today: Option<&str>) -> Result<Vec<u32>> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
             "SELECT id FROM following
-             WHERE id > ? AND (last_refresh IS NULL OR last_refresh <> ?)
+             WHERE id > ?1 AND (?2 IS NULL OR last_refresh IS NULL OR last_refresh <> ?2)
              ORDER BY id",
         )?;
         let result = stmt
@@ -423,6 +461,11 @@ impl Store {
         tx.execute(
             "INSERT OR IGNORE INTO series_labels(series_id, label_id)
              SELECT ?, label_id FROM series_labels WHERE series_id = ?",
+            ids,
+        )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO episode_deferrals(series_id, season, number, until_date)
+             SELECT ?, season, number, until_date FROM episode_deferrals WHERE series_id = ?",
             ids,
         )?;
         tx.execute("DELETE FROM following WHERE id = ?", [legacy_id])?;
@@ -644,33 +687,28 @@ impl Store {
     }
 
     pub(crate) fn set_paused(&self, id: u32, paused: bool) -> Result<()> {
-        let updated = self.lock()?.execute(
-            "UPDATE following SET paused = ? WHERE id = ? AND archived = 0",
-            params![paused, id],
-        )?;
-        if updated == 0 {
-            return Err(CoreError::InvalidItem);
-        }
-        Ok(())
+        write_paused(&*self.lock()?, id, paused)
     }
 
     pub(crate) fn set_archived(&self, id: u32, archived: bool) -> Result<()> {
-        let updated = self.lock()?.execute(
-            "UPDATE following SET archived = ?1, paused = 0 WHERE id = ?2
-             AND (?1 = 0 OR archived = 1 OR (
-                EXISTS(SELECT 1 FROM episodes WHERE series_id = ?2)
-                AND NOT EXISTS(
-                    SELECT 1 FROM episodes e LEFT JOIN watched w USING (series_id, season, number)
-                    WHERE e.series_id = ?2 AND w.series_id IS NULL
-                )
-             ))",
-            params![archived, id],
-        )?;
-        match (updated, archived) {
-            (0, true) => Err(CoreError::IncompleteSeries),
-            (0, false) => Err(CoreError::InvalidItem),
-            _ => Ok(()),
+        write_archived(&*self.lock()?, id, archived)
+    }
+
+    pub(crate) fn apply_library_action(&self, ids: &[u32], action: LibraryAction) -> Result<()> {
+        if ids.is_empty() {
+            return Err(CoreError::InvalidItem);
         }
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        for &id in ids {
+            match action {
+                LibraryAction::AssignLabel { label_id } => labels::assign(&tx, id, label_id, true)?,
+                LibraryAction::Pause => write_paused(&tx, id, true)?,
+                LibraryAction::Archive => write_archived(&tx, id, true)?,
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     pub(crate) fn poster_url(&self, id: u32) -> Result<Option<Option<String>>> {
@@ -741,8 +779,38 @@ impl Store {
         Ok(())
     }
 
+    pub(crate) fn pending_premiere_changes(&self, today: &str) -> Result<Vec<PremiereChange>> {
+        planning::recent_changes(&*self.lock()?, today, true, true)
+    }
+
+    pub(crate) fn mark_premiere_change_notified(&self, id: u64) -> Result<()> {
+        self.lock()?.execute(
+            "UPDATE premiere_changes SET notified = 1 WHERE id = ?",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn backup_status(&self, today: &str) -> Result<BackupStatus> {
+        backup_state::status(&*self.lock()?, today)
+    }
+
+    pub(crate) fn record_backup_reminder(&self, today: &str) -> Result<()> {
+        backup_state::reminded(&*self.lock()?, today)
+    }
+
+    pub(crate) fn record_backup_saved(&self, revision: u64, today: &str) -> Result<()> {
+        backup_state::saved(&*self.lock()?, revision, today)
+    }
+
     pub(crate) fn export_backup(&self) -> Result<Vec<u8>> {
-        let conn = self.lock()?;
+        Ok(self.prepare_backup()?.data)
+    }
+
+    pub(crate) fn prepare_backup(&self) -> Result<BackupExport> {
+        let mut database = self.lock()?;
+        // Read the data and its revision from the same SQLite snapshot.
+        let conn = database.transaction()?;
         let mut stmt = conn.prepare(
             "SELECT id, name, overview, first_air_date, poster_url, archived, premiere_policy, paused, pinned
              FROM following ORDER BY id",
@@ -828,12 +896,16 @@ impl Store {
             watched_dates,
             pinned_series,
             labels: labels::export(&conn)?,
+            episode_deferrals: planning::read_deferrals(&conn)?,
         };
         let bytes = serde_json::to_vec_pretty(&backup).map_err(|_| CoreError::InvalidBackup)?;
         if bytes.len() > MAX_BACKUP_BYTES {
             return Err(CoreError::FileTooLarge);
         }
-        Ok(bytes)
+        Ok(BackupExport {
+            data: bytes,
+            revision: backup_state::revision(&conn)?,
+        })
     }
 
     pub(crate) fn preview_backup(&self, data: &[u8], merge: bool) -> Result<BackupPreview> {
@@ -923,6 +995,7 @@ impl Store {
             )?;
         }
         labels::restore(&tx, backup.labels)?;
+        planning::restore_deferrals(&tx, backup.episode_deferrals)?;
         for series in backup.planned {
             insert_planned(&tx, &series)?;
         }
@@ -1036,7 +1109,7 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     match version {
         DB_VERSION => return Ok(()),
         0 => tx.execute_batch(SCHEMA_V1)?,
-        1..=6 => {}
+        1..=7 => {}
         _ => return Err(CoreError::DatabaseVersion),
     }
     if version < 2 {
@@ -1085,15 +1158,19 @@ fn migrate(conn: &mut Connection) -> Result<()> {
          CREATE INDEX series_labels_by_label ON series_labels(label_id, series_id);",
         )?;
     }
-    tx.execute_batch(
-        "CREATE TABLE planned_series (
-            id INTEGER PRIMARY KEY,
-            name TEXT NOT NULL,
-            overview TEXT NOT NULL,
-            first_air_date TEXT,
-            poster_url TEXT
-         );",
-    )?;
+    if version < 7 {
+        tx.execute_batch(
+            "CREATE TABLE planned_series (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                overview TEXT NOT NULL,
+                first_air_date TEXT,
+                poster_url TEXT
+             );",
+        )?;
+    }
+    planning::migrate(&tx)?;
+    backup_state::migrate(&tx)?;
     tx.pragma_update(None, "user_version", DB_VERSION)?;
     tx.commit()?;
     Ok(())
@@ -1209,6 +1286,10 @@ fn read_next_episodes(conn: &Connection, today: &str, limit: u32) -> Result<Vec<
              SELECT 1 FROM watched w JOIN episodes known USING (series_id, season, number)
              WHERE w.series_id = f.id AND w.season > 0
          )
+         AND NOT EXISTS (
+             SELECT 1 FROM episode_deferrals d WHERE (d.series_id, d.season, d.number) =
+                  (e.series_id, e.season, e.number) AND d.until_date > ?1
+         )
          ORDER BY f.name COLLATE NOCASE, f.id LIMIT ?2",
     )?;
     let results = stmt
@@ -1216,10 +1297,41 @@ fn read_next_episodes(conn: &Connection, today: &str, limit: u32) -> Result<Vec<
             Ok(NextEpisode {
                 episode: read_episode(row)?,
                 series_name: row.get(6)?,
+                deferred_until: None,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(results)
+}
+
+fn write_paused(conn: &Connection, id: u32, paused: bool) -> Result<()> {
+    let updated = conn.execute(
+        "UPDATE following SET paused = ? WHERE id = ? AND archived = 0",
+        params![paused, id],
+    )?;
+    if updated == 0 {
+        return Err(CoreError::InvalidItem);
+    }
+    Ok(())
+}
+
+fn write_archived(conn: &Connection, id: u32, archived: bool) -> Result<()> {
+    let updated = conn.execute(
+        "UPDATE following SET archived = ?1, paused = 0 WHERE id = ?2
+         AND (?1 = 0 OR archived = 1 OR (
+            EXISTS(SELECT 1 FROM episodes WHERE series_id = ?2)
+            AND NOT EXISTS(
+                SELECT 1 FROM episodes e LEFT JOIN watched w USING (series_id, season, number)
+                WHERE e.series_id = ?2 AND w.series_id IS NULL
+            )
+         ))",
+        params![archived, id],
+    )?;
+    match (updated, archived) {
+        (0, true) => Err(CoreError::IncompleteSeries),
+        (0, false) => Err(CoreError::InvalidItem),
+        _ => Ok(()),
+    }
 }
 
 fn read_premiere_policy(row: &Row<'_>, index: usize) -> rusqlite::Result<PremierePolicy> {
@@ -1396,6 +1508,7 @@ fn decode_backup(data: &[u8]) -> Result<Backup> {
             return Err(CoreError::InvalidBackup);
         }
     }
+    planning::validate_deferrals(&backup.episode_deferrals, &seen)?;
     labels::validate_backup(&mut backup.labels, &seen)?;
     let watched: HashSet<_> = backup.watched.iter().collect();
     let mut dated = HashSet::new();
@@ -1441,6 +1554,155 @@ mod tests {
             }],
             archived: false,
         }
+    }
+
+    #[test]
+    fn deferral_blocks_the_queue_without_skipping_episodes_and_survives_backup() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        let mut show = catalog(1);
+        show.episodes[0].air_date = Some("2026-11-18".into());
+        for number in [2, 3] {
+            show.episodes.push(Episode {
+                number,
+                ..show.episodes[0].clone()
+            });
+        }
+        let next = EpisodeKey { number: 2, ..KEY };
+        let until = "2026-11-28";
+        store.save_catalog(&show, TODAY, true)?;
+        store.set_watched(&KEY, true, Some(TODAY))?;
+        assert_eq!(planning::next_weekend(TODAY)?, until);
+        assert!(store.set_deferral(&next, Some(TODAY), TODAY).is_err());
+        store.set_deferral(&next, Some(until), TODAY)?;
+        store.save_catalog(&show, TODAY, false)?;
+        assert!(store.continue_watching(TODAY, 4)?.is_empty());
+        assert_eq!(store.new_episodes(TODAY, true)?[0].episode.number, 3);
+        assert_eq!(
+            store.queue(TODAY, true, false, None, true)?[0]
+                .deferred_until
+                .as_deref(),
+            Some(until)
+        );
+
+        let restored = Store::open(":memory:".into())?;
+        restored.import_backup(&store.export_backup()?, false)?;
+        assert_eq!(
+            restored.queue(TODAY, false, false, None, true)?[0]
+                .episode
+                .number,
+            2
+        );
+        assert_eq!(restored.continue_watching(until, 4)?[0].episode.number, 2);
+        restored.set_deferral(&next, None, TODAY)?;
+        assert_eq!(restored.continue_watching(TODAY, 4)?[0].episode.number, 2);
+        assert!(restored.queue(TODAY, false, false, None, true)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn premiere_changes_track_moves_missing_dates_and_returning_dates_once() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        let mut show = catalog(1);
+        store.save_catalog(&show, TODAY, true)?;
+        assert!(store.pending_premiere_changes(TODAY)?.is_empty());
+        show.episodes[0].air_date = Some("2026-11-29".into());
+        store.save_catalog(&show, TODAY, false)?;
+        let change = &store.pending_premiere_changes(TODAY)?[0];
+        assert_eq!(change.old_date.as_deref(), Some(TODAY));
+        assert_eq!(change.new_date.as_deref(), Some("2026-11-29"));
+        store.mark_premiere_change_notified(change.id)?;
+        store.save_catalog(&show, TODAY, false)?;
+        assert!(store.pending_premiere_changes(TODAY)?.is_empty());
+        assert_eq!(store.dashboard(TODAY, TODAY)?.premiere_changes.len(), 1);
+
+        let episode = show.episodes.remove(0);
+        store.save_catalog(&show, TODAY, false)?;
+        assert_eq!(store.pending_premiere_changes(TODAY)?[0].new_date, None);
+        store.save_catalog(&show, TODAY, false)?;
+        assert_eq!(store.pending_premiere_changes(TODAY)?.len(), 1);
+        show.episodes.push(episode);
+        store.save_catalog(&show, TODAY, false)?;
+        let restored = &store.pending_premiere_changes(TODAY)?[0];
+        assert_eq!(restored.old_date, None);
+        assert_eq!(restored.new_date.as_deref(), Some("2026-11-29"));
+        store.set_paused(1, true)?;
+        assert!(store.pending_premiere_changes(TODAY)?.is_empty());
+        assert!(store
+            .dashboard_with_calendar(TODAY, TODAY, true)?
+            .premiere_changes
+            .is_empty());
+        assert!(store
+            .dashboard("2026-11-28", "2026-11-28")?
+            .premiere_changes
+            .is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn bulk_library_actions_are_atomic_and_preserve_archive_requirements() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        store.save_catalog(&catalog(1), TODAY, true)?;
+        store.save_catalog(&catalog(2), TODAY, true)?;
+        store.set_watched(&KEY, true, Some(TODAY))?;
+        assert_eq!(
+            store.apply_library_action(&[1, 2], LibraryAction::Archive),
+            Err(CoreError::IncompleteSeries)
+        );
+        assert!(store
+            .dashboard(TODAY, TODAY)?
+            .following
+            .iter()
+            .all(|show| !show.archived));
+        assert!(store
+            .apply_library_action(&[1, 3], LibraryAction::Pause)
+            .is_err());
+        assert!(store
+            .dashboard(TODAY, TODAY)?
+            .following
+            .iter()
+            .all(|show| !show.paused));
+
+        store.create_label("Together")?;
+        let label_id = store.dashboard(TODAY, TODAY)?.labels[0].id;
+        store.apply_library_action(&[1, 2], LibraryAction::AssignLabel { label_id })?;
+        store.apply_library_action(&[1, 2], LibraryAction::Pause)?;
+        store.apply_library_action(&[1], LibraryAction::Archive)?;
+        let shows = store.dashboard(TODAY, TODAY)?.following;
+        assert!(shows.iter().all(|show| show.label_ids == [label_id]));
+        assert!(shows[0].archived && !shows[0].paused);
+        assert!(shows[1].paused);
+        Ok(())
+    }
+
+    #[test]
+    fn backup_reminders_follow_real_changes_and_acknowledge_the_exported_revision() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        assert!(!store.backup_status(TODAY)?.changed);
+        let mut show = catalog(1);
+        store.save_catalog(&show, TODAY, true)?;
+        assert!(store.backup_status(TODAY)?.changed);
+        assert!(!store.backup_status(TODAY)?.reminder_due);
+        assert!(store.backup_status("2026-11-28")?.reminder_due);
+        store.record_backup_reminder("2026-11-28")?;
+        assert!(!store.backup_status("2026-11-29")?.reminder_due);
+
+        let old = store.prepare_backup()?;
+        store.set_watched(&KEY, true, Some(TODAY))?;
+        store.record_backup_saved(old.revision, "2026-11-29")?;
+        assert!(store.backup_status("2026-11-29")?.changed);
+        let current = store.prepare_backup()?;
+        store.record_backup_saved(current.revision, "2026-11-30")?;
+        store.record_backup_saved(old.revision, "2026-12-01")?;
+
+        show.episodes[0].name = "Updated in TVmaze".into();
+        store.save_catalog(&show, "2026-12-01", false)?;
+        store.set_watched(&KEY, true, Some(TODAY))?;
+        let status = store.backup_status("2026-12-07")?;
+        assert_eq!(status.last_saved_on.as_deref(), Some("2026-11-30"));
+        assert!(!status.changed && !status.reminder_due);
+        store.set_paused(1, true)?;
+        assert!(store.backup_status("2026-12-07")?.changed);
+        Ok(())
     }
 
     #[test]
@@ -2388,6 +2650,7 @@ mod tests {
             navigation_order: crate::DEFAULT_NAVIGATION_ORDER.into_iter().rev().collect(),
             notifications_enabled: false,
             spoiler_free: true,
+            ..Settings::default()
         };
         source.set_settings(&settings)?;
         let backup = source.export_backup()?;

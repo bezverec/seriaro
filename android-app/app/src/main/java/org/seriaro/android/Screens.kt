@@ -1,5 +1,6 @@
 package org.seriaro.android
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,14 +16,18 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -45,12 +50,14 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -61,16 +68,15 @@ import androidx.compose.ui.unit.dp
 import org.seriaro.core.Episode
 import org.seriaro.core.EpisodeKey
 import org.seriaro.core.EpisodeState
+import org.seriaro.core.LibraryAction
 import org.seriaro.core.NextEpisode
 import org.seriaro.core.FollowingFilter
 import org.seriaro.core.Premiere
+import org.seriaro.core.PremiereChange
 import org.seriaro.core.PremierePolicy
 import org.seriaro.core.Series
 import org.seriaro.core.SeriesProgress
 import org.seriaro.core.SeriesLabel
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 internal val screenPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)
 internal val screenSpacing = Arrangement.spacedBy(12.dp)
@@ -145,6 +151,28 @@ internal fun FollowingPage(
         value = model.filteredFollowing(series, query, filter, labelId)
     }
     val labelsById = remember(labels) { labels.associateBy { it.id } }
+    var selecting by rememberSaveable(query, filter, labelId) { mutableStateOf(false) }
+    var selectedIds by rememberSaveable(query, filter, labelId) { mutableStateOf(longArrayOf()) }
+    var chooseLabel by rememberSaveable(query, filter, labelId) { mutableStateOf(false) }
+    val selected = visible.orEmpty().filter { it.series.id.toLong() in selectedIds }
+    val stopSelecting = {
+        chooseLabel = false
+        selecting = false
+        selectedIds = longArrayOf()
+    }
+    val apply: (LibraryAction) -> Unit = { action ->
+        model.applyLibraryAction(selected.map { it.series.id }, action)
+        stopSelecting()
+    }
+    BackHandler(enabled = selecting, onBack = stopSelecting)
+    if (chooseLabel) {
+        LibraryLabelDialog(
+            labels = labels,
+            enabled = enabled && selected.isNotEmpty(),
+            onDismiss = { chooseLabel = false },
+            onChoose = { apply(LibraryAction.AssignLabel(it)) },
+        )
+    }
     LazyColumn(contentPadding = screenPadding, verticalArrangement = screenSpacing) {
         item {
             SectionHeading(R.string.nav_following)
@@ -181,6 +209,31 @@ internal fun FollowingPage(
                 }
                 LabelFilter(labels, labelId, enabled, onLabelFilter)
             }
+            if (visible.orEmpty().isNotEmpty()) item {
+                if (selecting) {
+                    BorderedPanel {
+                        Subtle(pluralStringResource(R.plurals.library_selected, selected.size, selected.size))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ActionButton(R.string.library_assign_label, enabled && selected.isNotEmpty() && labels.isNotEmpty()) {
+                                chooseLabel = true
+                            }
+                            ActionButton(
+                                R.string.library_pause_selection,
+                                enabled && selected.isNotEmpty() && selected.none { it.archived },
+                            ) { apply(LibraryAction.Pause) }
+                            ActionButton(
+                                R.string.library_archive_selection,
+                                enabled && selected.isNotEmpty() && selected.all {
+                                    it.archived || (it.episodeCount > 0u && it.episodeCount == it.watchedCount)
+                                },
+                            ) { apply(LibraryAction.Archive) }
+                            ActionButton(R.string.cancel, onClick = stopSelecting)
+                        }
+                    }
+                } else {
+                    ActionButton(R.string.library_select_series, enabled) { selecting = true }
+                }
+            }
             if (visible?.isEmpty() == true) item {
                 val empty = if (filter == FollowingFilter.ARCHIVED && query.isBlank() && labelId == null) {
                     R.string.following_archive_empty
@@ -191,7 +244,24 @@ internal fun FollowingPage(
             }
         }
         items(visible.orEmpty(), key = { it.series.id.toLong() }) { progress ->
-            BorderedPanel(Modifier.clickable(enabled = enabled) { open(progress.series) }) {
+            val id = progress.series.id.toLong()
+            val checked = id in selectedIds
+            val interaction = if (selecting) {
+                Modifier.toggleable(checked, enabled = enabled, role = Role.Checkbox) {
+                    selectedIds = if (it) selectedIds + id else selectedIds.filterNot { selected -> selected == id }.toLongArray()
+                }
+            } else {
+                Modifier.clickable(enabled = enabled) { open(progress.series) }
+            }
+            BorderedPanel(interaction) {
+                if (selecting) {
+                    Box(
+                        Modifier.size(24.dp).border(1.dp, MaterialTheme.colorScheme.outline),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (checked) Box(Modifier.size(14.dp).background(MaterialTheme.colorScheme.primary))
+                    }
+                }
                 SeriesPosterRow(progress.series, model::loadPoster) {
                     Text(progress.series.name, style = MaterialTheme.typography.titleLarge)
                     progress.series.firstAirDate?.let { Subtle(dateLabel(it)) }
@@ -220,7 +290,7 @@ internal fun FollowingPage(
                         Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(MaterialTheme.colorScheme.primary))
                     }
                 }
-                nextBySeries[progress.series.id]?.episode?.let { next ->
+                nextBySeries[progress.series.id]?.episode?.takeUnless { selecting }?.let { next ->
                     val code = stringResource(R.string.episode_code, next.season.toInt(), next.number.toInt())
                     val label = if (spoilerFree) {
                         stringResource(R.string.continue_episode_hidden, code)
@@ -234,6 +304,28 @@ internal fun FollowingPage(
             }
         }
     }
+}
+
+@Composable
+private fun LibraryLabelDialog(
+    labels: List<SeriesLabel>,
+    enabled: Boolean,
+    onDismiss: () -> Unit,
+    onChoose: (UInt) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RectangleShape,
+        title = { Text(stringResource(R.string.library_assign_label)) },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 280.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(labels, key = { it.id.toLong() }) { label ->
+                    SquareButton(label.name, enabled) { onChoose(label.id) }
+                }
+            }
+        },
+        confirmButton = { ActionButton(R.string.cancel, onClick = onDismiss) },
+    )
 }
 
 private val FollowingFilter.label: Int
@@ -563,6 +655,7 @@ private val PremierePolicy.label: Int
 @Composable
 internal fun CalendarScreen(
     premieres: List<Premiere>,
+    changes: List<PremiereChange>,
     spoilerFree: Boolean,
     weekOnly: Boolean,
     hidePaused: Boolean,
@@ -590,6 +683,16 @@ internal fun CalendarScreen(
                 ActionButton(R.string.refresh, enabled, onClick = refresh)
                 if (weekOnly && premieres.isNotEmpty()) {
                     ActionButton(R.string.export_calendar_week, enabled) { onExport(null) }
+                }
+            }
+        }
+        if (changes.isNotEmpty()) {
+            item { Text(stringResource(R.string.premiere_changes), style = MaterialTheme.typography.titleMedium) }
+            items(changes, key = { "change-${it.id}" }) { change ->
+                BorderedPanel(Modifier.clickable(enabled = enabled) { open(change.key) }) {
+                    Text(change.seriesName, style = MaterialTheme.typography.titleLarge)
+                    EpisodeCode(change.key.season, change.key.number)
+                    Subtle(premiereChangeLabel(LocalContext.current, change))
                 }
             }
         }
@@ -629,8 +732,4 @@ internal fun EpisodeCode(season: UInt, number: UInt) {
 }
 
 @Composable
-internal fun dateLabel(date: String): String {
-    val locale = LocalConfiguration.current.locales[0]
-    if (locale.language == "tlh") return date
-    return LocalDate.parse(date).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale))
-}
+internal fun dateLabel(date: String): String = dateLabel(date, LocalConfiguration.current.locales[0])

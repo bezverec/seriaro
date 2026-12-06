@@ -231,4 +231,34 @@
     <string name="export_watch_history">Експортувати CSV</string>
     <string name="status_calendar_exported">Календар експортовано.</string>
     <string name="status_history_exported">Історію переглядів експортовано.</string>
+    <string name="defer_episode">Відкласти епізод</string>
+    <string name="defer_weekend">На вихідні</string>
+    <string name="choose_date">Вибрати дату</string>
+    <string name="queue_deferred">Відкладені</string>
+    <string name="queue_deferred_empty">Немає відкладених епізодів, що відповідають цим фільтрам.</string>
+    <string name="deferred_until">Відкладено до %1$s</string>
+    <string name="resume_episode">Повернути до черги</string>
+    <string name="status_episode_deferred">Епізод відкладено.</string>
+    <string name="status_episode_resumed">Епізод повернуто до черги.</string>
+    <string name="library_select_series">Вибрати серіали</string>
+    <string name="library_assign_label">Призначити мітку</string>
+    <string name="library_pause_selection">Призупинити вибрані</string>
+    <string name="library_archive_selection">Архівувати вибрані</string>
+    <string name="status_library_updated">Вибрані серіали оновлено.</string>
+    <string name="premiere_changes">Зміни дат прем’єр</string>
+    <string name="premiere_date_removed">Дату ще не визначено. Попередня дата %1$s.</string>
+    <string name="premiere_date_confirmed">Підтверджено нову дату %1$s.</string>
+    <string name="premiere_date_moved">Перенесено з %1$s на %2$s.</string>
+    <string name="premiere_change_notifications">Сповіщення про зміни прем’єр</string>
+    <string name="backup_last_saved">Остання резервна копія створена %1$s</string>
+    <string name="backup_never_saved">На цьому пристрої ще не зареєстровано резервних копій.</string>
+    <string name="backup_changed">У бібліотеці є зміни, які ще не скопійовано.</string>
+    <string name="backup_reminders">Нагадування про резервне копіювання</string>
+    <string name="backup_reminders_hint">Нагадувати, якщо зміни в бібліотеці залишаються без резервної копії протягом тижня.</string>
+    <plurals name="library_selected">
+        <item quantity="one">Вибрано %d серіал</item>
+        <item quantity="few">Вибрано %d серіали</item>
+        <item quantity="many">Вибрано %d серіалів</item>
+        <item quantity="other">Вибрано %d серіалу</item>
+    </plurals>
 </resources>

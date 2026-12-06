@@ -74,12 +74,15 @@ import org.seriaro.core.ThemeSettings
 class MainActivity : ComponentActivity() {
     private val model by viewModels<TrackerViewModel>()
     private var episodeLink by mutableStateOf<EpisodeKey?>(null)
+    private var openBackupSettings by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState?.getBoolean("episode_link_consumed") != true) {
             episodeLink = intent.readEpisodeLink()
         }
+        openBackupSettings = savedInstanceState?.getBoolean("backup_settings_pending")
+            ?: (intent.action == PremiereWorker.OPEN_BACKUP_SETTINGS)
         enableEdgeToEdge()
         PremiereWorker.schedule(this)
         setContent {
@@ -105,7 +108,12 @@ class MainActivity : ComponentActivity() {
                 LocalConfiguration provides localized.resources.configuration,
             ) {
                 SeriesTheme(theme, state.darkAccentText) {
-                    TrackerScreen(state, model, episodeLink) { episodeLink = null }
+                    TrackerScreen(
+                        state, model, episodeLink,
+                        onLinkConsumed = { episodeLink = null },
+                        openBackupSettings = openBackupSettings,
+                        onBackupSettingsOpened = { openBackupSettings = false },
+                    )
                 }
             }
         }
@@ -115,10 +123,12 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         episodeLink = intent.readEpisodeLink()
+        openBackupSettings = intent.action == PremiereWorker.OPEN_BACKUP_SETTINGS
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("episode_link_consumed", episodeLink == null)
+        outState.putBoolean("backup_settings_pending", openBackupSettings)
         super.onSaveInstanceState(outState)
     }
 
@@ -164,6 +174,8 @@ private fun TrackerScreen(
     model: TrackerViewModel,
     episodeLink: EpisodeKey?,
     onLinkConsumed: () -> Unit,
+    openBackupSettings: Boolean,
+    onBackupSettingsOpened: () -> Unit,
 ) {
     var page by rememberSaveable { mutableStateOf(NavigationTab.FOLLOWING) }
     var pairingOrigin by rememberSaveable { mutableStateOf(NavigationTab.FOLLOWING) }
@@ -202,6 +214,14 @@ private fun TrackerScreen(
         selectedSeason = key.season.toInt()
         focusSeriesId = key.seriesId.toLong()
         focusEpisodeNumber = key.number.toInt()
+    }
+    LaunchedEffect(openBackupSettings) {
+        if (openBackupSettings) {
+            page = NavigationTab.SETTINGS
+            showDetail = false
+            action = null
+            onBackupSettingsOpened()
+        }
     }
     val hasDashboard = state.dashboard != null
     LaunchedEffect(libraryPage, hasDashboard) {
@@ -469,6 +489,8 @@ private fun TrackerScreen(
                     entries = state.newEpisodes,
                     newestFirst = state.newestFirst,
                     pinnedOnly = state.pinnedOnly,
+                    showDeferred = state.showDeferred,
+                    onShowDeferred = { model.loadNewEpisodes(deferred = it) },
                     labels = dashboard.labels,
                     labelId = state.queueLabel,
                     onLabelFilter = { model.loadNewEpisodes(labelId = it) },
@@ -483,6 +505,8 @@ private fun TrackerScreen(
                         }
                     },
                     onWatch = model::markNextWatched,
+                    onDefer = model::deferEpisode,
+                    onResume = model::resumeEpisode,
                 )
                 page == NavigationTab.FOLLOWING && libraryPage == LibraryPage.WATCH_STATISTICS -> WatchStatisticsPage(
                     statistics = state.watchStatistics,
@@ -542,6 +566,7 @@ private fun TrackerScreen(
                 )
                 page == NavigationTab.CALENDAR -> CalendarScreen(
                     premieres = dashboard.upcoming,
+                    changes = dashboard.premiereChanges,
                     spoilerFree = dashboard.settings.spoilerFree,
                     weekOnly = state.calendarWeekOnly,
                     hidePaused = state.calendarHidePaused,

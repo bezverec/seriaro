@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -21,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.seriaro.core.CoreException
 import org.seriaro.core.EpisodeKey
+import org.seriaro.core.Settings
 import java.util.concurrent.TimeUnit
 
 internal open class PremiereWorker(context: Context, parameters: WorkerParameters) :
@@ -39,6 +41,7 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
         val app = applicationContext as TrackerApplication
         val tracker = app.tracker
         val today = localDate()
+        synchronized(app.premiereNotificationLock) { postBackupReminder(app, today) }
         var retryRefresh = false
         try {
             tracker.refreshDue(today)
@@ -49,7 +52,11 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
         } catch (_: CoreException.InvalidItem) {
             // Use the local snapshot when the catalog returns incomplete metadata.
         }
-        synchronized(app.premiereNotificationLock) { postPremieres(app, today) }
+        synchronized(app.premiereNotificationLock) {
+            postPremieres(app, today)
+            postPremiereChanges(app, today)
+        }
+        app.notificationWatchUpdates.tryEmit(Unit)
         ContinueWatchingWidget.scheduleUpdate(app)
         return if (retryRefresh) Result.retry() else Result.success()
     }
@@ -60,19 +67,7 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
         if (!settings.notificationsEnabled) return
         val context = app.localized(settings.language)
         val manager = app.getSystemService(NotificationManager::class.java)
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            context.getString(R.string.notification_channel),
-            NotificationManager.IMPORTANCE_DEFAULT,
-        )
-        manager.createNotificationChannel(channel)
-        if (!manager.areNotificationsEnabled() ||
-            manager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE ||
-            (Build.VERSION.SDK_INT >= 33 &&
-                app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-        ) {
-            return
-        }
+        if (!canPost(context, manager, CHANNEL_ID, R.string.notification_channel)) return
         for (premiere in tracker.checkTodaysPremieres(today)) {
             val episode = premiere.episode
             val key = EpisodeKey(episode.seriesId, episode.season, episode.number)
@@ -107,8 +102,77 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
         }
     }
 
+    private fun postPremiereChanges(app: TrackerApplication, today: String) {
+        val tracker = app.tracker
+        val settings = tracker.settings()
+        if (!settings.premiereChangeNotifications) return
+        val context = app.localized(settings.language)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        if (!canPost(context, manager, CHANGES_CHANNEL_ID, R.string.premiere_changes)) return
+
+        for (change in tracker.pendingPremiereChanges(today)) {
+            val key = change.key
+            val launch = PendingIntent.getActivity(app, 0, episodeIntent(app, key), PendingIntent.FLAG_IMMUTABLE)
+            val code = context.getString(R.string.episode_code, key.season.toInt(), key.number.toInt())
+            val description = premiereChangeLabel(context, change)
+            val body = context.getString(R.string.notification_episode, code, description)
+            val notice = Notification.Builder(context, CHANGES_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_premiere)
+                .setContentTitle(change.seriesName)
+                .setContentText(body)
+                .setStyle(Notification.BigTextStyle().bigText(body))
+                .setContentIntent(launch)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .build()
+            manager.notify("premiere-change-${key.seriesId}-${key.season}-${key.number}", 0, notice)
+            tracker.markPremiereChangeNotified(change.id)
+        }
+    }
+
+    private fun postBackupReminder(app: TrackerApplication, today: String) {
+        val tracker = app.tracker
+        val settings = tracker.settings()
+        if (!settings.backupReminders || !tracker.backupStatus(today).reminderDue) return
+        val context = app.localized(settings.language)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        if (!canPost(context, manager, BACKUP_CHANNEL_ID, R.string.backup_reminders)) return
+
+        val launch = PendingIntent.getActivity(
+            app,
+            0,
+            Intent(app, MainActivity::class.java).setAction(OPEN_BACKUP_SETTINGS),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notice = Notification.Builder(context, BACKUP_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_premiere)
+            .setContentTitle(context.getString(R.string.backup_reminders))
+            .setContentText(context.getString(R.string.backup_changed))
+            .setContentIntent(launch)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .build()
+        manager.notify(BACKUP_CHANNEL_ID, 0, notice)
+        tracker.recordBackupReminder(today)
+    }
+
+    private fun canPost(context: Context, manager: NotificationManager, channelId: String, name: Int): Boolean {
+        manager.createNotificationChannel(
+            NotificationChannel(channelId, context.getString(name), NotificationManager.IMPORTANCE_DEFAULT),
+        )
+        return manager.areNotificationsEnabled() &&
+            manager.getNotificationChannel(channelId)?.importance != NotificationManager.IMPORTANCE_NONE &&
+            (Build.VERSION.SDK_INT < 33 ||
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+    }
+
     companion object {
         private const val CHANNEL_ID = "episode_premieres"
+        private const val CHANGES_CHANNEL_ID = "premiere_date_changes"
+        private const val BACKUP_CHANNEL_ID = "local_backup_reminder"
+        const val OPEN_BACKUP_SETTINGS = "org.seriaro.android.OPEN_BACKUP_SETTINGS"
 
         fun schedule(context: Context) {
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
@@ -129,7 +193,13 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
         fun cancelForSeries(app: TrackerApplication, id: UInt) {
             val manager = app.getSystemService(NotificationManager::class.java)
             manager.activeNotifications
-                .filter { it.tag?.split('-')?.getOrNull(3)?.toUIntOrNull() == id }
+                .filter {
+                    when (it.notification.channelId) {
+                        CHANNEL_ID -> it.tag?.split('-')?.getOrNull(3)?.toUIntOrNull() == id
+                        CHANGES_CHANNEL_ID -> it.tag?.startsWith("premiere-change-$id-") == true
+                        else -> false
+                    }
+                }
                 .forEach { manager.cancel(it.tag, it.id) }
         }
 
@@ -137,24 +207,37 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
             val manager = app.getSystemService(NotificationManager::class.java)
             val suffix = "-${key.seriesId}-${key.season}-${key.number}"
             manager.activeNotifications
-                .filter { it.notification.channelId == CHANNEL_ID && it.tag?.endsWith(suffix) == true }
-                .forEach { manager.cancel(it.tag, it.id) }
-        }
-
-        fun clearPostedPremieres(app: TrackerApplication) {
-            val manager = app.getSystemService(NotificationManager::class.java)
-            manager.activeNotifications.filter { it.notification.channelId == CHANNEL_ID }
-                .forEach { manager.cancel(it.tag, it.id) }
-        }
-
-        fun applyNotificationPreference(app: TrackerApplication, enabled: Boolean) {
-            if (enabled) {
-                checkSoon(app)
-            } else {
-                synchronized(app.premiereNotificationLock) {
-                    app.getSystemService(NotificationManager::class.java).cancelAll()
+                .filter {
+                    it.notification.channelId in listOf(CHANNEL_ID, CHANGES_CHANNEL_ID) &&
+                        it.tag?.endsWith(suffix) == true
                 }
+                .forEach { manager.cancel(it.tag, it.id) }
+        }
+
+        fun clearPostedPremieres(app: TrackerApplication) = clearChannel(app, CHANNEL_ID)
+
+        fun clearBackupReminder(app: TrackerApplication) {
+            app.getSystemService(NotificationManager::class.java).cancel(BACKUP_CHANNEL_ID, 0)
+        }
+
+        fun applyNotificationPreferences(app: TrackerApplication, previous: Settings?, current: Settings) {
+            synchronized(app.premiereNotificationLock) {
+                if (!current.notificationsEnabled) clearPostedPremieres(app)
+                if (!current.premiereChangeNotifications) clearChannel(app, CHANGES_CHANNEL_ID)
+                if (!current.backupReminders) clearBackupReminder(app)
             }
+            if ((current.notificationsEnabled && previous?.notificationsEnabled != true) ||
+                (current.premiereChangeNotifications && previous?.premiereChangeNotifications != true) ||
+                (current.backupReminders && previous?.backupReminders != true)
+            ) {
+                checkSoon(app)
+            }
+        }
+
+        private fun clearChannel(app: TrackerApplication, channelId: String) {
+            val manager = app.getSystemService(NotificationManager::class.java)
+            manager.activeNotifications.filter { it.notification.channelId == channelId }
+                .forEach { manager.cancel(it.tag, it.id) }
         }
     }
 }

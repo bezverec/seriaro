@@ -231,4 +231,34 @@
     <string name="export_watch_history">Exportovat CSV</string>
     <string name="status_calendar_exported">Kalendář byl exportován.</string>
     <string name="status_history_exported">Historie sledování byla exportována.</string>
+    <string name="defer_episode">Odložit díl</string>
+    <string name="defer_weekend">Na víkend</string>
+    <string name="choose_date">Vybrat datum</string>
+    <string name="queue_deferred">Odložené</string>
+    <string name="queue_deferred_empty">Těmto filtrům neodpovídají žádné odložené díly.</string>
+    <string name="deferred_until">Odloženo do %1$s</string>
+    <string name="resume_episode">Vrátit do fronty</string>
+    <string name="status_episode_deferred">Díl byl odložen.</string>
+    <string name="status_episode_resumed">Díl byl vrácen do fronty.</string>
+    <string name="library_select_series">Vybrat seriály</string>
+    <string name="library_assign_label">Přiřadit štítek</string>
+    <string name="library_pause_selection">Pozastavit vybrané</string>
+    <string name="library_archive_selection">Archivovat vybrané</string>
+    <string name="status_library_updated">Vybrané seriály byly upraveny.</string>
+    <string name="premiere_changes">Změny termínů premiér</string>
+    <string name="premiere_date_removed">Termín zatím neznámý. Původně %1$s.</string>
+    <string name="premiere_date_confirmed">Nový termín potvrzen na %1$s.</string>
+    <string name="premiere_date_moved">Přesunuto z %1$s na %2$s.</string>
+    <string name="premiere_change_notifications">Upozornění na změny premiér</string>
+    <string name="backup_last_saved">Poslední záloha uložena %1$s</string>
+    <string name="backup_never_saved">Na tomto zařízení zatím není zaznamenaná záloha.</string>
+    <string name="backup_changed">V knihovně jsou nezálohované změny.</string>
+    <string name="backup_reminders">Připomenutí zálohy</string>
+    <string name="backup_reminders_hint">Připomenout, pokud změny v knihovně zůstanou týden bez zálohy.</string>
+    <plurals name="library_selected">
+        <item quantity="one">Vybrán %d seriál</item>
+        <item quantity="few">Vybrány %d seriály</item>
+        <item quantity="many">Vybráno %d seriálu</item>
+        <item quantity="other">Vybráno %d seriálů</item>
+    </plurals>
 </resources>

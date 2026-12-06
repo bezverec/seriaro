@@ -9,9 +9,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +33,9 @@ import org.seriaro.core.NextEpisode
 import org.seriaro.core.SeriesLabel
 import org.seriaro.core.WatchHistoryEntry
 import org.seriaro.core.WatchHistoryFilter
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -35,6 +43,8 @@ internal fun NewEpisodesPage(
     entries: List<NextEpisode>?,
     newestFirst: Boolean,
     pinnedOnly: Boolean,
+    showDeferred: Boolean,
+    onShowDeferred: (Boolean) -> Unit,
     labels: List<SeriesLabel>,
     labelId: UInt?,
     onLabelFilter: (UInt?) -> Unit,
@@ -45,7 +55,21 @@ internal fun NewEpisodesPage(
     onFilter: (Boolean) -> Unit,
     onOpen: (EpisodeKey) -> Unit,
     onWatch: (Episode) -> Unit,
+    onDefer: (EpisodeKey, String?) -> Unit,
+    onResume: (EpisodeKey) -> Unit,
 ) {
+    var deferralTarget by rememberSaveable { mutableStateOf<LongArray?>(null) }
+    deferralTarget?.let { target ->
+        val key = EpisodeKey(target[0].toUInt(), target[1].toUInt(), target[2].toUInt())
+        DeferEpisodeDialog(
+            enabled = enabled,
+            onChoose = { until ->
+                deferralTarget = null
+                onDefer(key, until)
+            },
+            onDismiss = { deferralTarget = null },
+        )
+    }
     LazyColumn(contentPadding = screenPadding, verticalArrangement = screenSpacing) {
         item {
             ActionButton(R.string.back, onClick = onBack)
@@ -58,6 +82,9 @@ internal fun NewEpisodesPage(
                     if (newestFirst) onSort(false)
                 }
                 ActionButton(R.string.only_pinned, enabled, primary = pinnedOnly) { onFilter(!pinnedOnly) }
+                ActionButton(R.string.queue_deferred, enabled, primary = showDeferred) {
+                    onShowDeferred(!showDeferred)
+                }
                 LabelFilter(labels, labelId, enabled, onLabelFilter)
             }
         }
@@ -69,6 +96,7 @@ internal fun NewEpisodesPage(
         } else if (entries.isEmpty()) {
             item {
                 val emptyMessage = when {
+                    showDeferred -> R.string.queue_deferred_empty
                     labelId != null -> R.string.labeled_episodes_empty
                     pinnedOnly -> R.string.pinned_episodes_empty
                     else -> R.string.new_episodes_empty
@@ -78,18 +106,72 @@ internal fun NewEpisodesPage(
         }
         items(entries.orEmpty(), key = { episodeKey(EpisodeKey(it.episode.seriesId, it.episode.season, it.episode.number)) }) { entry ->
             val episode = entry.episode
-            BorderedPanel(Modifier.clickable(enabled = enabled) {
-                onOpen(EpisodeKey(episode.seriesId, episode.season, episode.number))
-            }) {
+            val key = EpisodeKey(episode.seriesId, episode.season, episode.number)
+            BorderedPanel(Modifier.clickable(enabled = enabled) { onOpen(key) }) {
                 Text(entry.seriesName, style = MaterialTheme.typography.titleLarge)
                 EpisodeCode(episode.season, episode.number)
                 if (!spoilerFree) {
                     Text(episode.name.ifBlank { stringResource(R.string.untitled_episode) })
                 }
                 episode.airDate?.let { Subtle(dateLabel(it)) }
-                ActionButton(R.string.mark_watched, enabled) { onWatch(episode) }
+                entry.deferredUntil?.let { Subtle(stringResource(R.string.deferred_until, dateLabel(it))) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ActionButton(R.string.mark_watched, enabled) { onWatch(episode) }
+                    if (showDeferred) {
+                        ActionButton(R.string.resume_episode, enabled) { onResume(key) }
+                    } else {
+                        ActionButton(R.string.defer_episode, enabled) {
+                            deferralTarget = longArrayOf(key.seriesId.toLong(), key.season.toLong(), key.number.toLong())
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DeferEpisodeDialog(
+    enabled: Boolean,
+    onChoose: (String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var chooseDate by rememberSaveable { mutableStateOf(false) }
+    if (chooseDate) {
+        val today = LocalDate.now()
+        val state = rememberDatePickerState(
+            initialDisplayedMonthMillis = today.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli(),
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean =
+                    Instant.ofEpochMilli(utcTimeMillis).atOffset(ZoneOffset.UTC).toLocalDate().isAfter(today)
+
+                override fun isSelectableYear(year: Int): Boolean = year >= today.year
+            },
+        )
+        DatePickerDialog(
+            onDismissRequest = onDismiss,
+            shape = RectangleShape,
+            confirmButton = {
+                ActionButton(R.string.confirm, enabled && state.selectedDateMillis != null, primary = true) {
+                    state.selectedDateMillis?.let {
+                        onChoose(Instant.ofEpochMilli(it).atOffset(ZoneOffset.UTC).toLocalDate().toString())
+                    }
+                }
+            },
+            dismissButton = { ActionButton(R.string.cancel, onClick = onDismiss) },
+        ) {
+            DatePicker(state)
+        }
+    } else {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            shape = RectangleShape,
+            title = { Text(stringResource(R.string.defer_episode)) },
+            text = { ActionButton(R.string.defer_weekend, enabled) { onChoose(null) } },
+            confirmButton = { ActionButton(R.string.choose_date, enabled, primary = true) { chooseDate = true } },
+            dismissButton = { ActionButton(R.string.cancel, onClick = onDismiss) },
+        )
     }
 }
 

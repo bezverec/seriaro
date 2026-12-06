@@ -222,4 +222,31 @@
     <string name="export_watch_history">CSV yIqol</string>
     <string name="status_calendar_exported">jarDaq ghItlh qolpu\' vay\'.</string>
     <string name="status_history_exported">bejpu\'ghach tamey qolpu\' vay\'.</string>
+    <string name="defer_episode">pIq bejmeH lutHom yIpol</string>
+    <string name="defer_weekend">Hogh bertlhamDaq yIbej</string>
+    <string name="choose_date">jaj yIwIv</string>
+    <string name="queue_deferred">pIq bejmeH lutHommey</string>
+    <string name="queue_deferred_empty">nejmeH De\' pab pagh pIq bejmeH lutHom.</string>
+    <string name="deferred_until">%1$s jajDaq yIbej.</string>
+    <string name="resume_episode">tetlhDaq yIcheghmoH</string>
+    <string name="status_episode_deferred">pIq bejmeH lutHom polpu\' vay\'.</string>
+    <string name="status_episode_resumed">tetlhDaq lutHom cheghmoHlu\'.</string>
+    <string name="library_select_series">lut mIrmey tIwIv</string>
+    <string name="library_assign_label">perHom yIchel</string>
+    <string name="library_pause_selection">lut mIrmey wIvlu\'bogh tImevmoH</string>
+    <string name="library_archive_selection">lut mIrmey wIvlu\'bogh tIpol</string>
+    <string name="status_library_updated">lut mIrmey wIvlu\'bogh choHlu\'.</string>
+    <string name="premiere_changes">cha\'lu\' wa\'DIch jajmey choH</string>
+    <string name="premiere_date_removed">jaj Sovlu\'be\'. vorgh %1$s.</string>
+    <string name="premiere_date_confirmed">jaj chu\' %1$s \'e\' tob vay\'.</string>
+    <string name="premiere_date_moved">%1$s vo\' %2$s Daq choHlu\'pu\'.</string>
+    <string name="premiere_change_notifications">jajmey choHmo\' yIrI\'</string>
+    <string name="backup_last_saved">De\' SeHmeH polbogh ta Qav %1$s</string>
+    <string name="backup_never_saved">janvamDaq De\' SeHmeH polbogh ta tu\'lu\'be\'.</string>
+    <string name="backup_changed">lut mIr tamey choHlu\'pu\'. SeHmeH ta polnISlu\'.</string>
+    <string name="backup_reminders">De\' SeHmeH ta qawmoHghach</string>
+    <string name="backup_reminders_hint">choHlu\'DI\' Soch jaj qaSpu\'chugh \'ej ta polbe\'lu\'chugh, HIqawmoH.</string>
+    <plurals name="library_selected">
+        <item quantity="other">%d lut mIr wIvlu\'pu\'</item>
+    </plurals>
 </resources>

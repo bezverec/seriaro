@@ -225,4 +225,32 @@
     <string name="export_watch_history">Eksporti CSV</string>
     <string name="status_calendar_exported">La kalendaro estis eksportita.</string>
     <string name="status_history_exported">La spektada historio estis eksportita.</string>
+    <string name="defer_episode">Prokrasti epizodon</string>
+    <string name="defer_weekend">Je la semajnfino</string>
+    <string name="choose_date">Elekti daton</string>
+    <string name="queue_deferred">Prokrastitaj</string>
+    <string name="queue_deferred_empty">Neniu prokrastita epizodo kongruas kun ĉi tiuj filtriloj.</string>
+    <string name="deferred_until">Prokrastita ĝis %1$s</string>
+    <string name="resume_episode">Reenmeti en la atendovicon</string>
+    <string name="status_episode_deferred">La epizodo estis prokrastita.</string>
+    <string name="status_episode_resumed">La epizodo revenis en la atendovicon.</string>
+    <string name="library_select_series">Elekti seriojn</string>
+    <string name="library_assign_label">Atribui etikedon</string>
+    <string name="library_pause_selection">Paŭzi la elektitajn</string>
+    <string name="library_archive_selection">Arkivigi la elektitajn</string>
+    <string name="status_library_updated">La elektitaj serioj estis ĝisdatigitaj.</string>
+    <string name="premiere_changes">Ŝanĝoj de premierdatoj</string>
+    <string name="premiere_date_removed">Dato nekonata. Antaŭe %1$s.</string>
+    <string name="premiere_date_confirmed">Nova dato konfirmita por %1$s.</string>
+    <string name="premiere_date_moved">Ŝovita de %1$s al %2$s.</string>
+    <string name="premiere_change_notifications">Sciigoj pri ŝanĝoj de premierdatoj</string>
+    <string name="backup_last_saved">Lasta sekurkopio konservita je %1$s</string>
+    <string name="backup_never_saved">Neniu sekurkopio registrita en ĉi tiu aparato.</string>
+    <string name="backup_changed">La biblioteko havas ŝanĝojn sen sekurkopio.</string>
+    <string name="backup_reminders">Memorigoj pri sekurkopio</string>
+    <string name="backup_reminders_hint">Memorigi min se ŝanĝoj en la biblioteko restas sen sekurkopio dum semajno.</string>
+    <plurals name="library_selected">
+        <item quantity="one">%d serio elektita</item>
+        <item quantity="other">%d serioj elektitaj</item>
+    </plurals>
 </resources>

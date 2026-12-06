@@ -235,4 +235,32 @@
     <string name="export_watch_history">Export CSV</string>
     <string name="status_calendar_exported">Calendar exported.</string>
     <string name="status_history_exported">Watch history exported.</string>
+    <string name="defer_episode">Defer episode</string>
+    <string name="defer_weekend">This weekend</string>
+    <string name="choose_date">Choose a date</string>
+    <string name="queue_deferred">Deferred</string>
+    <string name="queue_deferred_empty">No deferred episodes match these filters.</string>
+    <string name="deferred_until">Deferred until %1$s</string>
+    <string name="resume_episode">Return to queue</string>
+    <string name="status_episode_deferred">Episode deferred.</string>
+    <string name="status_episode_resumed">Episode returned to the queue.</string>
+    <string name="library_select_series">Select series</string>
+    <string name="library_assign_label">Assign label</string>
+    <string name="library_pause_selection">Pause selected</string>
+    <string name="library_archive_selection">Archive selected</string>
+    <string name="status_library_updated">Selected series updated.</string>
+    <string name="premiere_changes">Premiere date changes</string>
+    <string name="premiere_date_removed">Date unknown. Previously %1$s.</string>
+    <string name="premiere_date_confirmed">New date confirmed for %1$s.</string>
+    <string name="premiere_date_moved">Moved from %1$s to %2$s.</string>
+    <string name="premiere_change_notifications">Premiere change alerts</string>
+    <string name="backup_last_saved">Last backup saved %1$s</string>
+    <string name="backup_never_saved">No backup recorded on this device.</string>
+    <string name="backup_changed">Your library has changes that need a backup.</string>
+    <string name="backup_reminders">Backup reminders</string>
+    <string name="backup_reminders_hint">Remind me when library changes go a week without a backup.</string>
+    <plurals name="library_selected">
+        <item quantity="one">%d series selected</item>
+        <item quantity="other">%d series selected</item>
+    </plurals>
 </resources>

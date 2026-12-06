@@ -1,6 +1,8 @@
+mod backup_state;
 mod exports;
 mod http;
 mod labels;
+mod planning;
 mod store;
 mod tvmaze;
 mod webdav;
@@ -127,6 +129,10 @@ pub struct Settings {
     pub notifications_enabled: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub spoiler_free: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub premiere_change_notifications: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub backup_reminders: bool,
 }
 
 impl Default for Settings {
@@ -137,6 +143,8 @@ impl Default for Settings {
             navigation_order: default_navigation_order(),
             notifications_enabled: notifications_enabled_by_default(),
             spoiler_free: false,
+            premiere_change_notifications: false,
+            backup_reminders: false,
         }
     }
 }
@@ -197,6 +205,7 @@ pub enum PremierePolicy {
 pub struct NextEpisode {
     pub series_name: String,
     pub episode: Episode,
+    pub deferred_until: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -256,11 +265,42 @@ pub struct Premiere {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct PremiereChange {
+    pub id: u64,
+    pub key: EpisodeKey,
+    pub series_name: String,
+    pub old_date: Option<String>,
+    pub new_date: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct BackupStatus {
+    pub last_saved_on: Option<String>,
+    pub changed: bool,
+    pub reminder_due: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct BackupExport {
+    pub data: Vec<u8>,
+    pub revision: u64,
+}
+
+#[derive(Clone, Copy, uniffi::Enum)]
+pub enum LibraryAction {
+    AssignLabel { label_id: u32 },
+    Pause,
+    Archive,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Dashboard {
     pub settings: Settings,
     pub following: Vec<SeriesProgress>,
     pub planned: Vec<Series>,
     pub upcoming: Vec<Premiere>,
+    pub premiere_changes: Vec<PremiereChange>,
+    pub backup_status: BackupStatus,
     pub continue_watching: Vec<NextEpisode>,
     pub labels: Vec<SeriesLabel>,
 }
@@ -501,6 +541,34 @@ impl Tracker {
             .new_episodes_with_label(&today, newest_first, pinned_only, label_id)
     }
 
+    pub fn deferred_episodes(
+        &self,
+        today: String,
+        newest_first: bool,
+        pinned_only: bool,
+        label_id: Option<u32>,
+    ) -> Result<Vec<NextEpisode>> {
+        parse_date(&today)?;
+        self.store
+            .queue(&today, newest_first, pinned_only, label_id, true)
+    }
+
+    pub fn defer_episode(&self, key: EpisodeKey, until: String, today: String) -> Result<()> {
+        parse_date(&today)?;
+        parse_date(&until)?;
+        self.store.set_deferral(&key, Some(&until), &today)
+    }
+
+    pub fn defer_to_weekend(&self, key: EpisodeKey, today: String) -> Result<()> {
+        let until = planning::next_weekend(&today)?;
+        self.defer_episode(key, until, today)
+    }
+
+    pub fn resume_episode(&self, key: EpisodeKey, today: String) -> Result<()> {
+        parse_date(&today)?;
+        self.store.set_deferral(&key, None, &today)
+    }
+
     pub fn watch_history(
         &self,
         today: String,
@@ -603,6 +671,10 @@ impl Tracker {
         self.store.set_series_label(series_id, label_id, assigned)
     }
 
+    pub fn apply_library_action(&self, series_ids: Vec<u32>, action: LibraryAction) -> Result<()> {
+        self.store.apply_library_action(&series_ids, action)
+    }
+
     pub fn set_premiere_policy(&self, id: u32, policy: PremierePolicy) -> Result<()> {
         self.store.set_premiere_policy(id, policy)
     }
@@ -680,9 +752,18 @@ impl Tracker {
 
     pub fn refresh_due(&self, today: String) -> Result<()> {
         parse_date(&today)?;
+        self.refresh_series(&today, self.store.due(&today)?)
+    }
+
+    pub fn refresh_calendar(&self, today: String) -> Result<()> {
+        parse_date(&today)?;
+        self.refresh_series(&today, self.store.refreshable(None)?)
+    }
+
+    fn refresh_series(&self, today: &str, ids: Vec<u32>) -> Result<()> {
         let mut first_error = None;
-        for id in self.store.due(&today)? {
-            if let Err(error) = self.refresh_catalog(id, &today) {
+        for id in ids {
+            if let Err(error) = self.refresh_catalog(id, today) {
                 if matches!(error, CoreError::Network) {
                     return Err(error);
                 }
@@ -698,6 +779,15 @@ impl Tracker {
     pub fn check_todays_premieres(&self, today: String) -> Result<Vec<Premiere>> {
         parse_date(&today)?;
         self.store.premieres(&today, &today, true)
+    }
+
+    pub fn pending_premiere_changes(&self, today: String) -> Result<Vec<PremiereChange>> {
+        parse_date(&today)?;
+        self.store.pending_premiere_changes(&today)
+    }
+
+    pub fn mark_premiere_change_notified(&self, id: u64) -> Result<()> {
+        self.store.mark_premiere_change_notified(id)
     }
 
     pub fn mark_notified(&self, key: EpisodeKey, today: String) -> Result<()> {
@@ -733,6 +823,25 @@ impl Tracker {
         self.store.export_backup()
     }
 
+    pub fn prepare_backup(&self) -> Result<BackupExport> {
+        self.store.prepare_backup()
+    }
+
+    pub fn record_backup_saved(&self, revision: u64, today: String) -> Result<()> {
+        parse_date(&today)?;
+        self.store.record_backup_saved(revision, &today)
+    }
+
+    pub fn backup_status(&self, today: String) -> Result<BackupStatus> {
+        parse_date(&today)?;
+        self.store.backup_status(&today)
+    }
+
+    pub fn record_backup_reminder(&self, today: String) -> Result<()> {
+        parse_date(&today)?;
+        self.store.record_backup_reminder(&today)
+    }
+
     pub fn import_backup(&self, data: Vec<u8>, merge: bool) -> Result<()> {
         self.store.import_backup(&data, merge)
     }
@@ -761,6 +870,19 @@ impl Tracker {
 
     pub fn upload_webdav(&self, url: String, username: String, password: String) -> Result<()> {
         webdav::upload(&url, &username, &password, self.export_backup()?)
+    }
+
+    pub fn save_webdav_backup(
+        &self,
+        url: String,
+        username: String,
+        password: String,
+        today: String,
+    ) -> Result<()> {
+        parse_date(&today)?;
+        let backup = self.prepare_backup()?;
+        webdav::upload(&url, &username, &password, backup.data)?;
+        self.record_backup_saved(backup.revision, today)
     }
 
     pub fn download_webdav(

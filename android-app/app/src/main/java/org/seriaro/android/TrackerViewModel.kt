@@ -24,6 +24,7 @@ import org.seriaro.core.Episode
 import org.seriaro.core.EpisodeKey
 import org.seriaro.core.EpisodeState
 import org.seriaro.core.FollowingFilter
+import org.seriaro.core.LibraryAction
 import org.seriaro.core.PremierePolicy
 import org.seriaro.core.SeriesProgress
 import org.seriaro.core.SeriesLabel
@@ -82,6 +83,7 @@ internal data class ScreenState(
     val newestFirst: Boolean = true,
     val pinnedOnly: Boolean = false,
     val queueLabel: UInt? = null,
+    val showDeferred: Boolean = false,
     val labelEditor: LabelEditor? = null,
     val calendarWeekOnly: Boolean = false,
     val calendarHidePaused: Boolean = false,
@@ -226,13 +228,36 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
         newestFirst: Boolean = state.value.newestFirst,
         pinnedOnly: Boolean = state.value.pinnedOnly,
         labelId: UInt? = state.value.queueLabel,
+        deferred: Boolean = state.value.showDeferred,
     ) = operation {
         copy(
-            newEpisodes = app.tracker.newEpisodesWithLabel(localDate(), newestFirst, pinnedOnly, labelId),
             newestFirst = newestFirst,
             pinnedOnly = pinnedOnly,
             queueLabel = labelId,
-        )
+            showDeferred = deferred,
+        ).loadQueue(localDate())
+    }
+
+    fun deferEpisode(key: EpisodeKey, until: String?) = operation {
+        val today = localDate()
+        if (until == null) app.tracker.deferToWeekend(key, today)
+        else app.tracker.deferEpisode(key, until, today)
+        snapshot().copy(message = UiMessage.status(R.string.status_episode_deferred))
+    }
+
+    fun resumeEpisode(key: EpisodeKey) = operation {
+        app.tracker.resumeEpisode(key, localDate())
+        snapshot().copy(message = UiMessage.status(R.string.status_episode_resumed))
+    }
+
+    fun applyLibraryAction(ids: List<UInt>, action: LibraryAction) = operation {
+        app.tracker.applyLibraryAction(ids, action)
+        if (action == LibraryAction.Pause || action == LibraryAction.Archive) {
+            synchronized(app.premiereNotificationLock) {
+                ids.forEach { PremiereWorker.cancelForSeries(app, it) }
+            }
+        }
+        snapshot().copy(message = UiMessage.status(R.string.status_library_updated))
     }
 
     fun editLabel(label: SeriesLabel?) = mutable.update {
@@ -314,16 +339,19 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
 
     fun refresh(series: Series) = operation {
         app.tracker.refresh(series.id, localDate())
+        if (dashboard?.settings?.premiereChangeNotifications == true) PremiereWorker.checkSoon(app)
         snapshot().copy(message = UiMessage.status(R.string.status_refreshed))
     }
 
     fun refreshCalendar() = operation {
-        try {
-            app.tracker.refreshDue(localDate())
-            snapshot().copy(message = UiMessage.status(R.string.status_refreshed))
+        val message = try {
+            app.tracker.refreshCalendar(localDate())
+            UiMessage.status(R.string.status_refreshed)
         } catch (error: CoreException) {
-            snapshot().copy(message = UiMessage.error(errorMessage(error)))
+            UiMessage.error(errorMessage(error))
         }
+        if (dashboard?.settings?.premiereChangeNotifications == true) PremiereWorker.checkSoon(app)
+        snapshot().copy(message = message)
     }
 
     fun applySettings(settings: Settings) = operation {
@@ -333,9 +361,7 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
                 PremiereWorker.clearPostedPremieres(app)
             }
         }
-        if (dashboard?.settings?.notificationsEnabled != settings.notificationsEnabled) {
-            PremiereWorker.applyNotificationPreference(app, settings.notificationsEnabled)
-        }
+        PremiereWorker.applyNotificationPreferences(app, dashboard?.settings, settings)
         snapshot().copy(message = UiMessage.status(R.string.status_saved))
     }
 
@@ -350,8 +376,13 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
     }
 
     fun exportDocument(uri: Uri) = operation {
-        writeDocument(uri, app.tracker.exportBackup())
-        copy(message = UiMessage.status(R.string.status_exported))
+        val backup = app.tracker.prepareBackup()
+        writeDocument(uri, backup.data)
+        synchronized(app.premiereNotificationLock) {
+            app.tracker.recordBackupSaved(backup.revision, localDate())
+            PremiereWorker.clearBackupReminder(app)
+        }
+        snapshot().copy(message = UiMessage.status(R.string.status_exported))
     }
 
     fun exportCalendar(uri: Uri, episode: EpisodeKey?, hidePaused: Boolean) = operation {
@@ -387,8 +418,9 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
 
     fun uploadWebDav() = operation {
         val config = app.secrets.readWebDav() ?: return@operation copy(message = UiMessage.error(R.string.error_webdav_missing))
-        app.tracker.uploadWebdav(config.url, config.username, config.password)
-        copy(message = UiMessage.status(R.string.status_exported))
+        app.tracker.saveWebdavBackup(config.url, config.username, config.password, localDate())
+        synchronized(app.premiereNotificationLock) { PremiereWorker.clearBackupReminder(app) }
+        snapshot().copy(message = UiMessage.status(R.string.status_exported))
     }
 
     fun previewWebDav(merge: Boolean) = operation {
@@ -419,7 +451,7 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
             if (it.spoilerFree && dashboard?.settings?.spoilerFree != true) {
                 synchronized(app.premiereNotificationLock) { PremiereWorker.clearPostedPremieres(app) }
             }
-            PremiereWorker.applyNotificationPreference(app, it.notificationsEnabled)
+            PremiereWorker.applyNotificationPreferences(app, dashboard?.settings, it)
         }
         return updated.copy(reviewedBackup = null, message = UiMessage.status(R.string.status_imported))
     }
@@ -463,7 +495,7 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
         val updated = app.tracker.dashboardWithCalendar(today, calendarWeekOnly, calendarHidePaused)
         val updatedDetail = updated.following.firstOrNull { it.series.id == preferredDetail?.id }?.series
         val activeQueueLabel = queueLabel?.takeIf { id -> updated.labels.any { it.id == id } }
-        return copy(
+        val refreshed = copy(
             dashboard = updated,
             darkAccentText = accentUsesDarkText(updated.settings.theme.accentHex),
             detail = updatedDetail,
@@ -471,11 +503,18 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
             watchedSeasons = updatedDetail?.let { app.tracker.watchedSeasons(it.id) }.orEmpty(),
             queueLabel = activeQueueLabel,
             watchStatistics = watchStatistics?.let { app.tracker.watchStatistics(today) },
-            newEpisodes = newEpisodes?.let {
-                app.tracker.newEpisodesWithLabel(today, newestFirst, pinnedOnly, activeQueueLabel)
-            },
             watchHistory = watchHistory?.let { app.tracker.watchHistory(today, historyFilter) },
         )
+        return if (newEpisodes == null) refreshed else refreshed.loadQueue(today)
+    }
+
+    private fun ScreenState.loadQueue(today: String): ScreenState {
+        val entries = if (showDeferred) {
+            app.tracker.deferredEpisodes(today, newestFirst, pinnedOnly, queueLabel)
+        } else {
+            app.tracker.newEpisodesWithLabel(today, newestFirst, pinnedOnly, queueLabel)
+        }
+        return copy(newEpisodes = entries)
     }
 
     private fun credentials(): CredentialsSummary {
