@@ -7,11 +7,11 @@ use crate::{CoreError, Result, SeriesLabel};
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct BackupLabel {
-    name: String,
+    pub(crate) name: String,
     series_ids: Vec<u32>,
 }
 
-fn normalized_name(value: &str) -> Result<(&str, String)> {
+pub(crate) fn normalized_name(value: &str) -> Result<(&str, String)> {
     let name = value.trim();
     if name.is_empty() || name.chars().count() > 50 || name.chars().any(char::is_control) {
         return Err(CoreError::InvalidLabel);

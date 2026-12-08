@@ -137,6 +137,7 @@ mod tests {
             series_name: " =SUM(1,2)".into(),
             episode_name: "Tři,\"čtyři\"\r\npět".into(),
             watched_on: None,
+            rewatch_id: None,
         };
         let text =
             String::from_utf8(watch_history(&[entry])).map_err(|_| CoreError::InvalidItem)?;

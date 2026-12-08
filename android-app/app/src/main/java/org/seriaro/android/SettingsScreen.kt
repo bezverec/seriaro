@@ -107,6 +107,9 @@ internal fun SettingsScreen(
             NavigationOrder(settings.navigationOrder, enabled) { order ->
                 model.applySettings(settings.copy(navigationOrder = order))
             }
+            ActionButton(R.string.start_on_today, enabled, settings.startOnToday) {
+                model.applySettings(settings.copy(startOnToday = !settings.startOnToday))
+            }
         }
         BorderedPanel {
             SettingsHeading(R.string.spoiler_free)

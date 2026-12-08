@@ -249,4 +249,28 @@
     <plurals name="library_selected">
         <item quantity="other">시리즈 %d개 선택됨</item>
     </plurals>
+    <string name="nav_today">오늘</string>
+    <string name="start_on_today">앱을 시작할 때 오늘 화면 열기</string>
+    <string name="today_premieres">오늘 첫 방송</string>
+    <string name="today_returned">오늘 대기열로 돌아온 회차</string>
+    <string name="today_empty">오늘 여기에 공개되거나 시청할 회차가 없습니다.</string>
+    <string name="saved_views">저장된 보기</string>
+    <string name="save_view">현재 보기 저장</string>
+    <string name="view_name">보기 이름</string>
+    <string name="views_empty">현재 필터를 저장해 다시 사용하세요.</string>
+    <string name="remove_view">보기 삭제</string>
+    <string name="status_view_saved">보기를 저장했습니다.</string>
+    <string name="status_view_removed">보기를 삭제했습니다.</string>
+    <string name="error_view_name">제어 문자 없이 1~50자의 보기 이름을 입력하세요.</string>
+    <string name="error_view_duplicate">이 이름으로 저장된 보기가 이미 있습니다.</string>
+    <string name="record_rewatch">다시 시청으로 기록</string>
+    <string name="history_rewatch">재시청</string>
+    <string name="status_rewatch_saved">재시청을 기록했습니다.</string>
+    <string name="remove_rewatch">재시청 기록 삭제</string>
+    <string name="status_rewatch_removed">재시청 기록을 삭제했습니다.</string>
+    <string name="personal_note">개인 메모</string>
+    <string name="edit_note">메모 편집</string>
+    <string name="status_note_saved">메모를 저장했습니다.</string>
+    <string name="error_note">제어 문자 없이 2,000자까지 입력하세요.</string>
+    <string name="note_hint">빈 상태로 저장하면 메모가 삭제됩니다.</string>
 </resources>

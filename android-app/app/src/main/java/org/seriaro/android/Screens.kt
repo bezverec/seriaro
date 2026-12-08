@@ -71,6 +71,7 @@ import org.seriaro.core.EpisodeState
 import org.seriaro.core.LibraryAction
 import org.seriaro.core.NextEpisode
 import org.seriaro.core.FollowingFilter
+import org.seriaro.core.PersonalNote
 import org.seriaro.core.Premiere
 import org.seriaro.core.PremiereChange
 import org.seriaro.core.PremierePolicy
@@ -145,6 +146,8 @@ internal fun FollowingPage(
     onNewEpisodes: () -> Unit,
     onWatchHistory: () -> Unit,
     onPlanned: () -> Unit,
+    onToday: () -> Unit,
+    savedViews: @Composable () -> Unit,
 ) {
     val nextBySeries = remember(continueWatching) { continueWatching.associateBy { it.episode.seriesId } }
     val visible by produceState<List<SeriesProgress>?>(null, series, query, filter, labelId) {
@@ -177,6 +180,7 @@ internal fun FollowingPage(
         item {
             SectionHeading(R.string.nav_following)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionButton(R.string.nav_today, enabled, onClick = onToday)
                 ActionButton(R.string.new_episodes, enabled, onClick = onNewEpisodes)
                 ActionButton(R.string.watch_history, enabled, onClick = onWatchHistory)
                 ActionButton(R.string.manage_labels, enabled, onClick = onLabels)
@@ -188,6 +192,7 @@ internal fun FollowingPage(
                 BorderedPanel {
                     Subtle(stringResource(R.string.following_empty))
                     ActionButton(R.string.nav_search, primary = true, onClick = onSearch)
+                    savedViews()
                 }
             }
         } else {
@@ -207,7 +212,10 @@ internal fun FollowingPage(
                         ActionButton(choice.label, primary = filter == choice) { changeFilter(choice) }
                     }
                 }
-                LabelFilter(labels, labelId, enabled, onLabelFilter)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LabelFilter(labels, labelId, enabled, onLabelFilter)
+                    savedViews()
+                }
             }
             if (visible.orEmpty().isNotEmpty()) item {
                 if (selecting) {
@@ -510,6 +518,9 @@ internal fun SeriesDetail(
     onRefresh: () -> Unit,
     onPair: () -> Unit,
     onWatch: (EpisodeState) -> Unit,
+    onRewatch: (Episode) -> Unit,
+    notes: List<PersonalNote>,
+    onEditNote: (EpisodeKey?) -> Unit,
     onWatchThrough: (Episode) -> Unit,
     onPremierePolicyChange: (PremierePolicy) -> Unit,
     onSetAllWatched: (Boolean) -> Unit,
@@ -519,6 +530,7 @@ internal fun SeriesDetail(
     onPin: (Boolean) -> Unit,
 ) {
     val grouped = episodes.groupBy { it.episode.season }
+    val notesByEpisode = remember(notes) { notes.associateBy { it.episode } }
     val seasons = (grouped.keys + watchedSeasons).sorted()
     val season = selectedSeason?.takeIf { it in seasons }
         ?: seasons.firstOrNull { it > 0u }
@@ -558,6 +570,8 @@ internal fun SeriesDetail(
                 if (paused) Subtle(stringResource(R.string.following_paused))
             }
             if (series.overview.isNotBlank()) Text(series.overview, Modifier.padding(top = 8.dp))
+            notesByEpisode[null]?.let { Text(it.text) }
+            ActionButton(R.string.edit_note, enabled) { onEditNote(null) }
             val catalogUrl = series.catalogUrl
             if (catalogUrl != null) {
                 val uri = LocalUriHandler.current
@@ -635,6 +649,10 @@ internal fun SeriesDetail(
                 } else if (ep.overview.isNotBlank()) {
                     Text(ep.overview)
                 }
+                val key = EpisodeKey(ep.seriesId, ep.season, ep.number)
+                notesByEpisode[key]?.let { Text(it.text) }
+                ActionButton(R.string.edit_note, enabled) { onEditNote(key) }
+                if (item.watched) ActionButton(R.string.record_rewatch, enabled) { onRewatch(ep) }
                 ActionButton(if (item.watched) R.string.mark_unwatched else R.string.mark_watched, enabled, primary = item.watched) {
                     onWatch(item)
                 }

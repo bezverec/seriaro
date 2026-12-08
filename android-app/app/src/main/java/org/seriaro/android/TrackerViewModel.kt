@@ -25,12 +25,15 @@ import org.seriaro.core.EpisodeKey
 import org.seriaro.core.EpisodeState
 import org.seriaro.core.FollowingFilter
 import org.seriaro.core.LibraryAction
+import org.seriaro.core.PersonalNote
 import org.seriaro.core.PremierePolicy
 import org.seriaro.core.SeriesProgress
 import org.seriaro.core.SeriesLabel
+import org.seriaro.core.SavedView
 import org.seriaro.core.Series
 import org.seriaro.core.Settings
 import org.seriaro.core.NextEpisode
+import org.seriaro.core.ViewOptions
 import org.seriaro.core.WatchHistoryEntry
 import org.seriaro.core.WatchHistoryFilter
 import org.seriaro.core.WatchStatistics
@@ -49,15 +52,17 @@ internal class UiMessage private constructor(
     val autoDismiss: Boolean,
     val undoWatched: EpisodeKey? = null,
     val bulkUndo: BulkWatchUndo? = null,
+    val undoRewatch: String? = null,
 ) {
-    val canUndo get() = undoWatched != null || bulkUndo != null
+    val canUndo get() = undoWatched != null || bulkUndo != null || undoRewatch != null
 
     companion object {
         fun status(
             @StringRes text: Int,
             undoWatched: EpisodeKey? = null,
             bulkUndo: BulkWatchUndo? = null,
-        ) = UiMessage(text, autoDismiss = true, undoWatched = undoWatched, bulkUndo = bulkUndo)
+            undoRewatch: String? = null,
+        ) = UiMessage(text, true, undoWatched, bulkUndo, undoRewatch)
         fun error(@StringRes text: Int) = UiMessage(text, autoDismiss = false)
     }
 }
@@ -79,6 +84,8 @@ internal data class ScreenState(
     val detail: Series? = null,
     val episodes: List<EpisodeState> = emptyList(),
     val watchedSeasons: List<UInt> = emptyList(),
+    val notes: List<PersonalNote> = emptyList(),
+    val editingNote: PersonalNote? = null,
     val newEpisodes: List<NextEpisode>? = null,
     val newestFirst: Boolean = true,
     val pinnedOnly: Boolean = false,
@@ -155,7 +162,9 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
 
     fun show(series: Series) = operation { snapshot(series) }
 
-    fun closeDetail() = mutable.update { it.copy(detail = null, episodes = emptyList(), watchedSeasons = emptyList()) }
+    fun closeDetail() = mutable.update {
+        it.copy(detail = null, episodes = emptyList(), watchedSeasons = emptyList(), notes = emptyList(), editingNote = null)
+    }
 
     fun unfollow(series: Series) = operation {
         app.tracker.unfollow(series.id)
@@ -176,11 +185,43 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
         snapshot().copy(message = if (marked) UiMessage.status(R.string.status_next_watched, key) else null)
     }
 
+    fun recordRewatch(episode: Episode) = operation {
+        val key = EpisodeKey(episode.seriesId, episode.season, episode.number)
+        val id = app.tracker.recordRewatch(key, localDate())
+        snapshot().copy(message = UiMessage.status(R.string.status_rewatch_saved, undoRewatch = id))
+    }
+
+    fun editNote(seriesId: UInt, episode: EpisodeKey?) = mutable.update { current ->
+        if (current.busy || current.detail?.id != seriesId) current else {
+            val existing = current.notes.firstOrNull { it.episode == episode }
+            current.copy(editingNote = existing ?: PersonalNote(seriesId, episode, ""))
+        }
+    }
+
+    fun dismissNote() = mutable.update { if (it.busy) it else it.copy(editingNote = null) }
+
+    fun saveNote(text: String) = operation {
+        val note = editingNote ?: return@operation this
+        app.tracker.setNote(note.copy(text = text))
+        snapshot().copy(editingNote = null, message = UiMessage.status(R.string.status_note_saved))
+    }
+
+    fun saveView(name: String, label: UInt?, options: ViewOptions) = operation {
+        app.tracker.saveView(name, label, options)
+        snapshot().copy(message = UiMessage.status(R.string.status_view_saved))
+    }
+
+    fun removeView(view: SavedView) = operation {
+        app.tracker.removeView(view.id)
+        snapshot().copy(message = UiMessage.status(R.string.status_view_removed))
+    }
+
     fun undoWatchChange(message: UiMessage) {
         if (state.value.message !== message || !message.canUndo) return
         operation {
             message.bulkUndo?.let(app.tracker::undoBulkWatch)
             message.undoWatched?.let { app.tracker.setWatched(it, false) }
+            message.undoRewatch?.let(app.tracker::removeRewatch)
             snapshot().copy(message = UiMessage.status(R.string.status_watch_undone))
         }
     }
@@ -307,7 +348,9 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
 
     fun saveWatchDate(entry: WatchHistoryEntry, date: String?) = operation {
         try {
-            app.tracker.updateWatchDate(entry.key, date, localDate())
+            val id = entry.rewatchId
+            if (id == null) app.tracker.updateWatchDate(entry.key, date, localDate())
+            else app.tracker.updateRewatchDate(id, date, localDate())
             copy(
                 watchHistory = app.tracker.watchHistory(localDate(), historyFilter),
                 editingWatchDate = null,
@@ -316,6 +359,16 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
         } catch (_: CoreException.InvalidDate) {
             copy(watchDateError = true)
         }
+    }
+
+    fun removeRewatch(entry: WatchHistoryEntry) = operation {
+        val id = entry.rewatchId ?: return@operation this
+        app.tracker.removeRewatch(id)
+        snapshot().copy(
+            editingWatchDate = null,
+            watchDateError = false,
+            message = UiMessage.status(R.string.status_rewatch_removed),
+        )
     }
 
     suspend fun filteredFollowing(
@@ -501,6 +554,8 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
             detail = updatedDetail,
             episodes = updatedDetail?.let { app.tracker.episodes(it.id) }.orEmpty(),
             watchedSeasons = updatedDetail?.let { app.tracker.watchedSeasons(it.id) }.orEmpty(),
+            notes = updatedDetail?.let { app.tracker.seriesNotes(it.id) }.orEmpty(),
+            editingNote = editingNote?.takeIf { it.seriesId == updatedDetail?.id },
             queueLabel = activeQueueLabel,
             watchStatistics = watchStatistics?.let { app.tracker.watchStatistics(today) },
             watchHistory = watchHistory?.let { app.tracker.watchHistory(today, historyFilter) },
@@ -531,6 +586,9 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
             is CoreException.UndoUnavailable -> R.string.error_undo_unavailable
             is CoreException.InvalidLabel -> R.string.error_label_name
             is CoreException.DuplicateLabel -> R.string.error_duplicate_label
+            is CoreException.InvalidViewName -> R.string.error_view_name
+            is CoreException.DuplicateSavedView -> R.string.error_view_duplicate
+            is CoreException.InvalidNote -> R.string.error_note
             is CoreException.IncompleteSeries -> R.string.error_archive_incomplete
             is CoreException.InvalidAccent -> R.string.error_accent
             is CoreException.InvalidBackup -> R.string.error_backup

@@ -253,4 +253,28 @@
         <item quantity="one">%d serio elektita</item>
         <item quantity="other">%d serioj elektitaj</item>
     </plurals>
+    <string name="nav_today">Hodiaŭ</string>
+    <string name="start_on_today">Malfermi Hodiaŭ ĉe starto</string>
+    <string name="today_premieres">Hodiaŭaj premieroj</string>
+    <string name="today_returned">Hodiaŭ revenintaj en la atendovicon</string>
+    <string name="today_empty">Hodiaŭ estas ĉi tie neniuj premieroj aŭ epizodoj por spekti.</string>
+    <string name="saved_views">Konservitaj vidoj</string>
+    <string name="save_view">Konservi la nunan vidon</string>
+    <string name="view_name">Nomo de la vido</string>
+    <string name="views_empty">Konservu la nunajn filtrilojn por reuzi ilin.</string>
+    <string name="remove_view">Forigi vidon</string>
+    <string name="status_view_saved">La vido estis konservita.</string>
+    <string name="status_view_removed">La vido estis forigita.</string>
+    <string name="error_view_name">Enigu nomon de 1 ĝis 50 signoj sen stirsignoj.</string>
+    <string name="error_view_duplicate">Konservita vido kun tiu nomo jam ekzistas.</string>
+    <string name="record_rewatch">Marki kiel denove spektitan</string>
+    <string name="history_rewatch">Ripeta spektado</string>
+    <string name="status_rewatch_saved">La ripeta spektado estis registrita.</string>
+    <string name="remove_rewatch">Forigi la ripetan spektadon</string>
+    <string name="status_rewatch_removed">La ripeta spektado estis forigita.</string>
+    <string name="personal_note">Persona noto</string>
+    <string name="edit_note">Redakti noton</string>
+    <string name="status_note_saved">La noto estis konservita.</string>
+    <string name="error_note">Uzu ĝis 2 000 signojn sen stirsignoj.</string>
+    <string name="note_hint">Konservu la malplenan kampon por forigi la noton.</string>
 </resources>

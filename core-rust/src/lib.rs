@@ -2,7 +2,9 @@ mod backup_state;
 mod exports;
 mod http;
 mod labels;
+mod personal;
 mod planning;
+mod saved_views;
 mod store;
 mod tvmaze;
 mod webdav;
@@ -51,6 +53,12 @@ pub enum CoreError {
     InvalidLabel,
     #[error("A label with this name already exists")]
     DuplicateLabel,
+    #[error("A saved view name must contain 1 to 50 characters")]
+    InvalidViewName,
+    #[error("A saved view with this name already exists")]
+    DuplicateSavedView,
+    #[error("A note must contain no more than 2000 characters")]
+    InvalidNote,
 }
 
 impl From<rusqlite::Error> for CoreError {
@@ -133,6 +141,8 @@ pub struct Settings {
     pub premiere_change_notifications: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub backup_reminders: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub start_on_today: bool,
 }
 
 impl Default for Settings {
@@ -145,6 +155,7 @@ impl Default for Settings {
             spoiler_free: false,
             premiere_change_notifications: false,
             backup_reminders: false,
+            start_on_today: false,
         }
     }
 }
@@ -208,7 +219,8 @@ pub struct NextEpisode {
     pub deferred_until: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
 pub enum FollowingFilter {
     Active,
     InProgress,
@@ -294,7 +306,45 @@ pub enum LibraryAction {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TodayOverview {
+    pub date: String,
+    pub premieres: Vec<Premiere>,
+    pub returned: Vec<NextEpisode>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewOptions {
+    Following {
+        query: String,
+        filter: FollowingFilter,
+    },
+    Queue {
+        newest_first: bool,
+        pinned_only: bool,
+        deferred: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SavedView {
+    pub id: u32,
+    pub name: String,
+    pub label_id: Option<u32>,
+    pub options: ViewOptions,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, uniffi::Record)]
+pub struct PersonalNote {
+    pub series_id: u32,
+    pub episode: Option<EpisodeKey>,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Dashboard {
+    pub today: TodayOverview,
+    pub saved_views: Vec<SavedView>,
     pub settings: Settings,
     pub following: Vec<SeriesProgress>,
     pub planned: Vec<Series>,
@@ -339,6 +389,7 @@ pub struct WatchHistoryEntry {
     pub series_name: String,
     pub episode_name: String,
     pub watched_on: Option<String>,
+    pub rewatch_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -590,6 +641,41 @@ impl Tracker {
         )
     }
 
+    pub fn record_rewatch(&self, key: EpisodeKey, today: String) -> Result<String> {
+        parse_date(&today)?;
+        self.store.record_rewatch(&key, &today)
+    }
+
+    pub fn update_rewatch_date(
+        &self,
+        id: String,
+        date: Option<String>,
+        today: String,
+    ) -> Result<()> {
+        validate_watch_date(date.as_deref(), &today)?;
+        self.store.update_rewatch(&id, date.as_deref())
+    }
+
+    pub fn remove_rewatch(&self, id: String) -> Result<()> {
+        self.store.remove_rewatch(&id)
+    }
+
+    pub fn series_notes(&self, series_id: u32) -> Result<Vec<PersonalNote>> {
+        self.store.series_notes(series_id)
+    }
+
+    pub fn set_note(&self, note: PersonalNote) -> Result<()> {
+        self.store.set_note(&note)
+    }
+
+    pub fn save_view(&self, name: String, label: Option<u32>, options: ViewOptions) -> Result<()> {
+        self.store.save_view(&name, label, &options)
+    }
+
+    pub fn remove_view(&self, id: u32) -> Result<()> {
+        self.store.remove_view(id)
+    }
+
     pub fn watch_statistics(&self, today: String) -> Result<WatchStatistics> {
         self.store.watch_statistics(parse_date(&today)?)
     }
@@ -600,12 +686,7 @@ impl Tracker {
         date: Option<String>,
         today: String,
     ) -> Result<()> {
-        let today = parse_date(&today)?;
-        if let Some(value) = &date {
-            if parse_date(value)? > today {
-                return Err(CoreError::InvalidDate);
-            }
-        }
+        validate_watch_date(date.as_deref(), &today)?;
         self.store.update_watch_date(&key, date.as_deref())
     }
 
@@ -911,6 +992,16 @@ fn parse_date(value: &str) -> Result<NaiveDate> {
     } else {
         Err(CoreError::InvalidDate)
     }
+}
+
+fn validate_watch_date(date: Option<&str>, today: &str) -> Result<()> {
+    let today = parse_date(today)?;
+    if let Some(value) = date {
+        if parse_date(value)? > today {
+            return Err(CoreError::InvalidDate);
+        }
+    }
+    Ok(())
 }
 
 fn valid_air_date(date: &Option<String>) -> bool {

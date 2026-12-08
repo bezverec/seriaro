@@ -55,6 +55,25 @@ pub(crate) fn migrate(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn migrate_personal_data(conn: &Connection) -> Result<()> {
+    for table in ["personal_notes", "rewatches", "saved_views"] {
+        for event in ["INSERT", "DELETE"] {
+            add_trigger(conn, table, event, event, "")?;
+        }
+    }
+    for (table, when) in [
+        ("personal_notes", "WHEN OLD.body IS NOT NEW.body"),
+        (
+            "rewatches",
+            "WHEN OLD.watched_on IS NOT NEW.watched_on OR OLD.series_id IS NOT NEW.series_id",
+        ),
+        ("saved_views", "WHEN OLD.label_id IS NOT NEW.label_id"),
+    ] {
+        add_trigger(conn, table, "UPDATE", "UPDATE", when)?;
+    }
+    Ok(())
+}
+
 fn add_trigger(conn: &Connection, table: &str, name: &str, event: &str, when: &str) -> Result<()> {
     conn.execute_batch(&format!(
         "CREATE TRIGGER backup_{table}_{name} AFTER {event} ON {table} {when} BEGIN

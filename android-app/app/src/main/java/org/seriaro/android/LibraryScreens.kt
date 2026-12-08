@@ -45,6 +45,7 @@ internal fun NewEpisodesPage(
     pinnedOnly: Boolean,
     showDeferred: Boolean,
     onShowDeferred: (Boolean) -> Unit,
+    savedViews: @Composable () -> Unit,
     labels: List<SeriesLabel>,
     labelId: UInt?,
     onLabelFilter: (UInt?) -> Unit,
@@ -86,6 +87,7 @@ internal fun NewEpisodesPage(
                     onShowDeferred(!showDeferred)
                 }
                 LabelFilter(labels, labelId, enabled, onLabelFilter)
+                savedViews()
             }
         }
         if (entries == null) {
@@ -210,12 +212,13 @@ internal fun WatchHistoryPage(
         } else if (entries.isEmpty()) {
             item { BorderedPanel { Subtle(stringResource(R.string.watch_history_empty)) } }
         }
-        items(entries.orEmpty(), key = { episodeKey(it.key) }) { entry ->
+        items(entries.orEmpty(), key = { historyKey(it) }) { entry ->
             BorderedPanel {
                 Text(entry.seriesName, style = MaterialTheme.typography.titleLarge)
                 EpisodeCode(entry.key.season, entry.key.number)
                 if (entry.episodeName.isNotBlank()) Text(entry.episodeName)
                 Subtle(entry.watchedOn?.let { dateLabel(it) } ?: stringResource(R.string.history_undated))
+                if (entry.rewatchId != null) Subtle(stringResource(R.string.history_rewatch))
                 ActionButton(R.string.edit_watch_date, enabled) { model.editWatchDate(entry) }
             }
         }
@@ -227,6 +230,7 @@ internal fun WatchHistoryPage(
             state.watchDateError,
             onSave = { model.saveWatchDate(entry, it) },
             onCancel = { model.editWatchDate(null) },
+            onRemove = { model.removeRewatch(entry) },
         )
     }
 }
@@ -238,8 +242,9 @@ private fun EditWatchDateDialog(
     invalidDate: Boolean,
     onSave: (String?) -> Unit,
     onCancel: () -> Unit,
+    onRemove: () -> Unit,
 ) {
-    var date by rememberSaveable(episodeKey(entry.key)) { mutableStateOf(entry.watchedOn.orEmpty()) }
+    var date by rememberSaveable(historyKey(entry)) { mutableStateOf(entry.watchedOn.orEmpty()) }
     AlertDialog(
         onDismissRequest = onCancel,
         shape = RectangleShape,
@@ -267,7 +272,10 @@ private fun EditWatchDateDialog(
                 onSave(date.trim().ifBlank { null })
             }
         },
-        dismissButton = { ActionButton(R.string.cancel, enabled, onClick = onCancel) },
+        dismissButton = {
+            ActionButton(R.string.cancel, enabled, onClick = onCancel)
+            if (entry.rewatchId != null) ActionButton(R.string.remove_rewatch, enabled, onClick = onRemove)
+        },
     )
 }
 
@@ -277,5 +285,7 @@ private val WatchHistoryFilter.label: Int
         WatchHistoryFilter.ALL -> R.string.following_all
         WatchHistoryFilter.UNDATED -> R.string.history_undated
     }
+
+private fun historyKey(entry: WatchHistoryEntry) = entry.rewatchId ?: episodeKey(entry.key)
 
 private fun episodeKey(key: EpisodeKey) = "${key.seriesId}-${key.season}-${key.number}"

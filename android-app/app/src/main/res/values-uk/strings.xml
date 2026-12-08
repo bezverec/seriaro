@@ -261,4 +261,28 @@
         <item quantity="many">Вибрано %d серіалів</item>
         <item quantity="other">Вибрано %d серіалу</item>
     </plurals>
+    <string name="nav_today">Сьогодні</string>
+    <string name="start_on_today">Відкривати «Сьогодні» при запуску</string>
+    <string name="today_premieres">Сьогоднішні прем’єри</string>
+    <string name="today_returned">Сьогодні повернулися до черги</string>
+    <string name="today_empty">Сьогодні тут немає прем’єр або епізодів для перегляду.</string>
+    <string name="saved_views">Збережені подання</string>
+    <string name="save_view">Зберегти поточне подання</string>
+    <string name="view_name">Назва подання</string>
+    <string name="views_empty">Збережіть поточні фільтри, щоб скористатися ними знову.</string>
+    <string name="remove_view">Вилучити подання</string>
+    <string name="status_view_saved">Подання збережено.</string>
+    <string name="status_view_removed">Подання вилучено.</string>
+    <string name="error_view_name">Введіть назву від 1 до 50 символів без керівних символів.</string>
+    <string name="error_view_duplicate">Збережене подання з такою назвою вже є.</string>
+    <string name="record_rewatch">Позначити повторний перегляд</string>
+    <string name="history_rewatch">Повторний перегляд</string>
+    <string name="status_rewatch_saved">Повторний перегляд записано.</string>
+    <string name="remove_rewatch">Вилучити повторний перегляд</string>
+    <string name="status_rewatch_removed">Повторний перегляд вилучено.</string>
+    <string name="personal_note">Особиста нотатка</string>
+    <string name="edit_note">Редагувати нотатку</string>
+    <string name="status_note_saved">Нотатку збережено.</string>
+    <string name="error_note">Використовуйте до 2 000 символів без керівних символів.</string>
+    <string name="note_hint">Збережіть порожнє поле, щоб вилучити нотатку.</string>
 </resources>

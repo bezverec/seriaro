@@ -249,4 +249,28 @@
     <plurals name="library_selected">
         <item quantity="other">%d lut mIr wIvlu\'pu\'</item>
     </plurals>
+    <string name="nav_today">DaHjaj</string>
+    <string name="start_on_today">taghDI\' DaHjaj yIpoSmoH</string>
+    <string name="today_premieres">DaHjaj cha\'lu\' wa\'DIch</string>
+    <string name="today_returned">DaHjaj tetlhDaq cheghpu\'bogh lutHommey</string>
+    <string name="today_empty">DaHjaj naDev pagh lutHom vIbejlaH.</string>
+    <string name="saved_views">polbogh nejmeH De\'</string>
+    <string name="save_view">DaH nejmeH De\' yIpol</string>
+    <string name="view_name">nejmeH De\' pong</string>
+    <string name="views_empty">pIq tIlo\'meH nejmeH De\'mey tIpol.</string>
+    <string name="remove_view">nejmeH De\' yIteq</string>
+    <string name="status_view_saved">nejmeH De\' polpu\' vay\'.</string>
+    <string name="status_view_removed">nejmeH De\' teqlu\'.</string>
+    <string name="error_view_name">wa\'vo\' vaghmaH ngutlh tIghItlh. Degh SeHmeH yIlo\'Qo\'.</string>
+    <string name="error_view_duplicate">pongvam ghajbogh nejmeH De\' tu\'lu\'pu\'.</string>
+    <string name="record_rewatch">bejqa\'pu\'ghach yIqon</string>
+    <string name="history_rewatch">bejqa\'pu\'ghach</string>
+    <string name="status_rewatch_saved">bejqa\'pu\'ghach qonpu\' vay\'.</string>
+    <string name="remove_rewatch">bejqa\'pu\'ghach yIteq</string>
+    <string name="status_rewatch_removed">bejqa\'pu\'ghach teqlu\'.</string>
+    <string name="personal_note">ghItlhwI\' De\'</string>
+    <string name="edit_note">De\' yIchoH</string>
+    <string name="status_note_saved">De\' polpu\' vay\'.</string>
+    <string name="error_note">cha\'SaD ngutlh tIlo\'laH. Degh SeHmeH yIlo\'Qo\'.</string>
+    <string name="note_hint">De\' teqmeH chImbogh De\' yIpol.</string>
 </resources>

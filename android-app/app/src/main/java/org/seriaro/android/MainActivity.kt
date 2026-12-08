@@ -68,6 +68,7 @@ import org.seriaro.core.Language
 import org.seriaro.core.NavigationTab
 import org.seriaro.core.PremierePolicy
 import org.seriaro.core.Series
+import org.seriaro.core.ViewOptions
 import org.seriaro.core.ThemeMode
 import org.seriaro.core.ThemeSettings
 
@@ -164,7 +165,7 @@ private enum class PendingAction(val message: Int) {
     WATCH_THROUGH(R.string.confirm_mark_watched_through),
 }
 
-private enum class LibraryPage { FOLLOWING, NEW_EPISODES, WATCH_HISTORY, WATCH_STATISTICS, LABELS, PLANNED }
+private enum class LibraryPage { FOLLOWING, TODAY, NEW_EPISODES, WATCH_HISTORY, WATCH_STATISTICS, LABELS, PLANNED }
 
 private enum class LibraryExport { CALENDAR, HISTORY }
 
@@ -183,6 +184,7 @@ private fun TrackerScreen(
     var followingFilter by rememberSaveable { mutableStateOf(FollowingFilter.ACTIVE) }
     var followingLabel by rememberSaveable { mutableStateOf<Long?>(null) }
     var libraryPage by rememberSaveable { mutableStateOf(LibraryPage.FOLLOWING) }
+    var initialPageChosen by rememberSaveable { mutableStateOf(false) }
     var action by rememberSaveable { mutableStateOf<PendingAction?>(null) }
     var mergeFile by rememberSaveable { mutableStateOf(true) }
     var backupUri by rememberSaveable { mutableStateOf<Uri?>(null) }
@@ -224,13 +226,24 @@ private fun TrackerScreen(
         }
     }
     val hasDashboard = state.dashboard != null
+    LaunchedEffect(hasDashboard) {
+        if (hasDashboard && !initialPageChosen) {
+            initialPageChosen = true
+            if (state.dashboard?.settings?.startOnToday == true &&
+                page == NavigationTab.FOLLOWING && libraryPage == LibraryPage.FOLLOWING &&
+                episodeLink == null && !openBackupSettings
+            ) {
+                libraryPage = LibraryPage.TODAY
+            }
+        }
+    }
     LaunchedEffect(libraryPage, hasDashboard) {
         if (!hasDashboard) return@LaunchedEffect
         when (libraryPage) {
             LibraryPage.NEW_EPISODES -> model.loadNewEpisodes()
             LibraryPage.WATCH_HISTORY -> model.loadWatchHistory()
             LibraryPage.WATCH_STATISTICS -> model.loadWatchStatistics()
-            LibraryPage.FOLLOWING, LibraryPage.LABELS, LibraryPage.PLANNED -> Unit
+            LibraryPage.FOLLOWING, LibraryPage.TODAY, LibraryPage.LABELS, LibraryPage.PLANNED -> Unit
         }
     }
     LaunchedEffect(episodeLink, state.dashboard, state.busy) {
@@ -305,6 +318,10 @@ private fun TrackerScreen(
     }
     val notificationSettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         PremiereWorker.checkSoon(context)
+    }
+
+    state.editingNote?.takeIf { showDetail && state.detail?.id == it.seriesId }?.let { note ->
+        NoteEditor(note, !state.busy, model::saveNote, model::dismissNote)
     }
 
     state.reviewedBackup?.let { backup ->
@@ -468,6 +485,9 @@ private fun TrackerScreen(
                         model.search(detail.name)
                     },
                     onWatch = model::watched,
+                    onRewatch = model::recordRewatch,
+                    notes = state.notes,
+                    onEditNote = { model.editNote(detail.id, it) },
                     onWatchThrough = { episode ->
                         selectedSeason = episode.season.toInt()
                         throughNumber = episode.number.toInt()
@@ -485,12 +505,39 @@ private fun TrackerScreen(
                     onPause = { model.setPaused(detail, it) },
                     onPin = { model.setPinned(detail, it) },
                 )
+                page == NavigationTab.FOLLOWING && libraryPage == LibraryPage.TODAY -> TodayPage(
+                    today = dashboard.today,
+                    continuation = dashboard.continueWatching,
+                    spoilerFree = dashboard.settings.spoilerFree,
+                    enabled = canAct,
+                    onBack = { libraryPage = LibraryPage.FOLLOWING },
+                    onOpen = { key ->
+                        dashboard.following.firstOrNull { it.series.id == key.seriesId }?.let {
+                            openEpisode(it.series, key)
+                        }
+                    },
+                    onWatch = model::markNextWatched,
+                )
                 page == NavigationTab.FOLLOWING && libraryPage == LibraryPage.NEW_EPISODES -> NewEpisodesPage(
                     entries = state.newEpisodes,
                     newestFirst = state.newestFirst,
                     pinnedOnly = state.pinnedOnly,
                     showDeferred = state.showDeferred,
                     onShowDeferred = { model.loadNewEpisodes(deferred = it) },
+                    savedViews = {
+                        SavedViewsControl(
+                            views = dashboard.savedViews.filter { it.options is ViewOptions.Queue },
+                            enabled = canAct,
+                            onApply = { view ->
+                                val options = view.options as ViewOptions.Queue
+                                model.loadNewEpisodes(options.newestFirst, options.pinnedOnly, view.labelId, options.deferred)
+                            },
+                            onSave = { name ->
+                                model.saveView(name, state.queueLabel, ViewOptions.Queue(state.newestFirst, state.pinnedOnly, state.showDeferred))
+                            },
+                            onRemove = model::removeView,
+                        )
+                    },
                     labels = dashboard.labels,
                     labelId = state.queueLabel,
                     onLabelFilter = { model.loadNewEpisodes(labelId = it) },
@@ -558,6 +605,24 @@ private fun TrackerScreen(
                     onNewEpisodes = { libraryPage = LibraryPage.NEW_EPISODES },
                     onWatchHistory = { libraryPage = LibraryPage.WATCH_HISTORY },
                     onPlanned = { libraryPage = LibraryPage.PLANNED },
+                    onToday = { libraryPage = LibraryPage.TODAY },
+                    savedViews = {
+                        SavedViewsControl(
+                            views = dashboard.savedViews.filter { it.options is ViewOptions.Following },
+                            enabled = canAct,
+                            onApply = { view ->
+                                val options = view.options as ViewOptions.Following
+                                followingQuery = options.query
+                                followingFilter = options.filter
+                                followingLabel = view.labelId?.toLong()
+                            },
+                            onSave = { name ->
+                                val activeLabel = followingLabel?.toUInt()?.takeIf { id -> dashboard.labels.any { it.id == id } }
+                                model.saveView(name, activeLabel, ViewOptions.Following(followingQuery, followingFilter))
+                            },
+                            onRemove = model::removeView,
+                        )
+                    },
                 )
                 page == NavigationTab.SEARCH -> SearchScreen(
                     state, model, legacy, openSeries, followSeries,

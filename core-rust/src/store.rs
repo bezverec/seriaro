@@ -9,18 +9,21 @@ use serde::{Deserialize, Serialize};
 
 use crate::backup_state;
 use crate::labels::{self, BackupLabel};
+use crate::personal::{self, Rewatch};
 use crate::planning::{self, DeferredEpisode};
+use crate::saved_views::{self, BackupView};
 use crate::tvmaze::{catalog_url, clean_poster_url, is_tvmaze, CREDIT, ID_NAMESPACE};
 use crate::{
     parse_date, validated_settings, BackupExport, BackupPreview, BackupStatus, BulkWatchUndo,
     Catalog, CoreError, Dashboard, Episode, EpisodeKey, EpisodeState, LibraryAction, NextEpisode,
-    Premiere, PremiereChange, PremierePolicy, Result, Series, SeriesProgress, Settings,
-    WatchHistoryEntry, WatchStatistics, WatchWeek, WatchedSeriesCount,
+    PersonalNote, Premiere, PremiereChange, PremierePolicy, Result, Series, SeriesProgress,
+    Settings, TodayOverview, ViewOptions, WatchHistoryEntry, WatchStatistics, WatchWeek,
+    WatchedSeriesCount,
 };
 
 pub(crate) const MAX_BACKUP_BYTES: usize = 32 * 1024 * 1024;
 const SCHEMA_VERSION: u32 = 1;
-const DB_VERSION: u32 = 8;
+const DB_VERSION: u32 = 9;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL);
@@ -80,6 +83,12 @@ struct Backup {
     labels: Vec<BackupLabel>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     episode_deferrals: Vec<DeferredEpisode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<PersonalNote>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    rewatches: Vec<Rewatch>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    saved_views: Vec<BackupView>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -147,7 +156,7 @@ impl Store {
              FROM following f ORDER BY f.pinned DESC, f.name COLLATE NOCASE, f.id",
         )?;
         let mut label_ids = labels::read_assignments(&conn)?;
-        let following = stmt
+        let following: Vec<SeriesProgress> = stmt
             .query_map([start], |row| {
                 let series = read_series(row)?;
                 Ok(SeriesProgress {
@@ -164,7 +173,22 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
+        let archived: HashSet<_> = following
+            .iter()
+            .filter(|show| show.archived)
+            .map(|show| show.series.id)
+            .collect();
+        let today = TodayOverview {
+            date: start.to_owned(),
+            premieres: read_premieres(&conn, start, start, false, true)?
+                .into_iter()
+                .filter(|entry| !archived.contains(&entry.episode.series_id))
+                .collect(),
+            returned: read_queue(&conn, start, true, false, None, QueueMode::Returned)?,
+        };
         Ok(Dashboard {
+            today,
+            saved_views: saved_views::read(&conn)?,
             settings: read_settings(&conn)?,
             following,
             upcoming: read_premieres(&conn, start, end, false, hide_paused)?,
@@ -211,31 +235,19 @@ impl Store {
         label_id: Option<u32>,
         deferred: bool,
     ) -> Result<Vec<NextEpisode>> {
-        let conn = self.lock()?;
-        let direction = if newest_first { "DESC" } else { "ASC" };
-        let mut stmt = conn.prepare(&format!(
-            "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, f.name, d.until_date
-             FROM episodes e JOIN following f ON f.id = e.series_id {WATCHED_JOIN}
-             LEFT JOIN episode_deferrals d ON (d.series_id, d.season, d.number) =
-                  (e.series_id, e.season, e.number) AND d.until_date > ?1
-             WHERE e.air_date < ?1 AND f.archived = 0 AND f.paused = 0 AND w.series_id IS NULL
-               AND (NOT ?2 OR f.pinned = 1)
-               AND (?3 IS NULL OR EXISTS(
-                   SELECT 1 FROM series_labels sl WHERE sl.series_id = f.id AND sl.label_id = ?3
-               ))
-               AND (d.until_date IS NOT NULL) = ?4
-             ORDER BY d.until_date, e.air_date {direction}, f.name COLLATE NOCASE, f.id, e.season, e.number",
-        ))?;
-        let results = stmt
-            .query_map(params![today, pinned_only, label_id, deferred], |row| {
-                Ok(NextEpisode {
-                    episode: read_episode(row)?,
-                    series_name: row.get(6)?,
-                    deferred_until: row.get(7)?,
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(results)
+        let mode = if deferred {
+            QueueMode::Deferred
+        } else {
+            QueueMode::Ready
+        };
+        read_queue(
+            &*self.lock()?,
+            today,
+            newest_first,
+            pinned_only,
+            label_id,
+            mode,
+        )
     }
 
     pub(crate) fn set_deferral(
@@ -255,12 +267,17 @@ impl Store {
     ) -> Result<Vec<WatchHistoryEntry>> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT w.series_id, w.season, w.number, f.name, COALESCE(e.name, ''), w.watched_on
-             FROM watched w JOIN following f ON f.id = w.series_id
+            "WITH viewings AS (
+                 SELECT series_id, season, number, watched_on, NULL AS rewatch_id FROM watched
+                 UNION ALL
+                 SELECT series_id, season, number, watched_on, id FROM rewatches
+             )
+             SELECT w.series_id, w.season, w.number, f.name, COALESCE(e.name, ''), w.watched_on, w.rewatch_id
+             FROM viewings w JOIN following f ON f.id = w.series_id
              LEFT JOIN episodes e USING (series_id, season, number)
              WHERE (?1 AND w.watched_on IS NULL)
                 OR (NOT ?1 AND (?2 IS NULL OR w.watched_on BETWEEN ?2 AND ?3))
-             ORDER BY w.watched_on DESC, f.name COLLATE NOCASE, f.id, w.season, w.number",
+             ORDER BY w.watched_on DESC, f.name COLLATE NOCASE, f.id, w.season, w.number, w.rewatch_id",
         )?;
         let results = stmt
             .query_map(params![undated, since, today], |row| {
@@ -273,10 +290,48 @@ impl Store {
                     series_name: row.get(3)?,
                     episode_name: row.get(4)?,
                     watched_on: row.get(5)?,
+                    rewatch_id: row.get(6)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(results)
+    }
+
+    pub(crate) fn record_rewatch(&self, key: &EpisodeKey, date: &str) -> Result<String> {
+        personal::add_rewatch(&*self.lock()?, key, date)
+    }
+
+    pub(crate) fn update_rewatch(&self, id: &str, date: Option<&str>) -> Result<()> {
+        personal::update_rewatch(&*self.lock()?, id, date)
+    }
+
+    pub(crate) fn remove_rewatch(&self, id: &str) -> Result<()> {
+        personal::remove_rewatch(&*self.lock()?, id)
+    }
+
+    pub(crate) fn series_notes(&self, series: u32) -> Result<Vec<PersonalNote>> {
+        personal::notes(&*self.lock()?, Some(series))
+    }
+
+    pub(crate) fn set_note(&self, note: &PersonalNote) -> Result<()> {
+        personal::set_note(&*self.lock()?, note)
+    }
+
+    pub(crate) fn save_view(
+        &self,
+        name: &str,
+        label: Option<u32>,
+        options: &ViewOptions,
+    ) -> Result<()> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        saved_views::save(&tx, name, label, options)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn remove_view(&self, id: u32) -> Result<()> {
+        saved_views::remove(&*self.lock()?, id)
     }
 
     pub(crate) fn watch_statistics(&self, today: NaiveDate) -> Result<WatchStatistics> {
@@ -468,6 +523,7 @@ impl Store {
              SELECT ?, season, number, until_date FROM episode_deferrals WHERE series_id = ?",
             ids,
         )?;
+        personal::relink(&tx, legacy_id, catalog.series.id)?;
         tx.execute("DELETE FROM following WHERE id = ?", [legacy_id])?;
         tx.commit()?;
         Ok(())
@@ -897,6 +953,9 @@ impl Store {
             pinned_series,
             labels: labels::export(&conn)?,
             episode_deferrals: planning::read_deferrals(&conn)?,
+            notes: personal::notes(&conn, None)?,
+            rewatches: personal::rewatches(&conn)?,
+            saved_views: saved_views::export(&conn)?,
         };
         let bytes = serde_json::to_vec_pretty(&backup).map_err(|_| CoreError::InvalidBackup)?;
         if bytes.len() > MAX_BACKUP_BYTES {
@@ -944,6 +1003,7 @@ impl Store {
         if !merge {
             tx.execute("DELETE FROM following", [])?;
             tx.execute("DELETE FROM labels", [])?;
+            tx.execute("DELETE FROM saved_views", [])?;
             tx.execute("DELETE FROM planned_series", [])?;
             write_settings(&tx, &backup.settings)?;
         }
@@ -995,6 +1055,8 @@ impl Store {
             )?;
         }
         labels::restore(&tx, backup.labels)?;
+        saved_views::restore(&tx, backup.saved_views)?;
+        personal::restore(&tx, backup.notes, backup.rewatches)?;
         planning::restore_deferrals(&tx, backup.episode_deferrals)?;
         for series in backup.planned {
             insert_planned(&tx, &series)?;
@@ -1109,7 +1171,7 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     match version {
         DB_VERSION => return Ok(()),
         0 => tx.execute_batch(SCHEMA_V1)?,
-        1..=7 => {}
+        1..=8 => {}
         _ => return Err(CoreError::DatabaseVersion),
     }
     if version < 2 {
@@ -1169,8 +1231,13 @@ fn migrate(conn: &mut Connection) -> Result<()> {
              );",
         )?;
     }
-    planning::migrate(&tx)?;
-    backup_state::migrate(&tx)?;
+    if version < 8 {
+        planning::migrate(&tx)?;
+        backup_state::migrate(&tx)?;
+    }
+    personal::migrate(&tx)?;
+    saved_views::migrate(&tx)?;
+    backup_state::migrate_personal_data(&tx)?;
     tx.pragma_update(None, "user_version", DB_VERSION)?;
     tx.commit()?;
     Ok(())
@@ -1263,6 +1330,48 @@ fn read_episodes(conn: &Connection, id: u32) -> Result<Vec<EpisodeState>> {
             Ok(EpisodeState {
                 episode: read_episode(row)?,
                 watched: row.get(6)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(results)
+}
+
+#[repr(u8)]
+enum QueueMode {
+    Ready,
+    Deferred,
+    Returned,
+}
+
+fn read_queue(
+    conn: &Connection,
+    today: &str,
+    newest_first: bool,
+    pinned_only: bool,
+    label_id: Option<u32>,
+    mode: QueueMode,
+) -> Result<Vec<NextEpisode>> {
+    let direction = if newest_first { "DESC" } else { "ASC" };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, f.name, CASE WHEN ?4 = 1 THEN d.until_date END
+         FROM episodes e JOIN following f ON f.id = e.series_id {WATCHED_JOIN}
+         LEFT JOIN episode_deferrals d ON (d.series_id, d.season, d.number) =
+              (e.series_id, e.season, e.number)
+         WHERE e.air_date < ?1 AND f.archived = 0 AND f.paused = 0 AND w.series_id IS NULL
+           AND (NOT ?2 OR f.pinned = 1)
+           AND (?3 IS NULL OR EXISTS(
+               SELECT 1 FROM series_labels sl WHERE sl.series_id = f.id AND sl.label_id = ?3
+           ))
+           AND CASE WHEN ?4 = 2 THEN d.until_date = ?1
+                   ELSE COALESCE(d.until_date > ?1, 0) = ?4 END
+         ORDER BY CASE WHEN ?4 = 1 THEN d.until_date END, e.air_date {direction}, f.name COLLATE NOCASE, f.id, e.season, e.number",
+    ))?;
+    let results = stmt
+        .query_map(params![today, pinned_only, label_id, mode as u8], |row| {
+            Ok(NextEpisode {
+                episode: read_episode(row)?,
+                series_name: row.get(6)?,
+                deferred_until: row.get(7)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -1510,6 +1619,8 @@ fn decode_backup(data: &[u8]) -> Result<Backup> {
     }
     planning::validate_deferrals(&backup.episode_deferrals, &seen)?;
     labels::validate_backup(&mut backup.labels, &seen)?;
+    saved_views::validate(&backup.saved_views, &backup.labels)?;
+    personal::validate(&backup.notes, &backup.rewatches, &seen)?;
     let watched: HashSet<_> = backup.watched.iter().collect();
     let mut dated = HashSet::new();
     if backup.watched_dates.iter().any(|entry| {
@@ -1554,6 +1665,143 @@ mod tests {
             }],
             archived: false,
         }
+    }
+
+    #[test]
+    fn today_groups_active_premieres_and_episodes_that_return_on_the_selected_date() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        let mut show = catalog(1);
+        show.episodes[0].air_date = Some("2026-11-18".into());
+        show.episodes.push(Episode {
+            number: 2,
+            air_date: Some(TODAY.into()),
+            ..show.episodes[0].clone()
+        });
+        store.save_catalog(&show, TODAY, true)?;
+        store.save_catalog(&catalog(2), TODAY, true)?;
+        store.set_paused(2, true)?;
+        store.set_deferral(&KEY, Some(TODAY), "2026-11-20")?;
+        let today = store.dashboard(TODAY, "2026-11-30")?.today;
+        assert_eq!(today.date, TODAY);
+        assert_eq!(today.premieres.len(), 1);
+        assert_eq!(today.premieres[0].episode.number, 2);
+        assert_eq!(today.returned[0].episode.number, 1);
+        assert!(store
+            .dashboard("2026-11-22", "2026-11-30")?
+            .today
+            .returned
+            .is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn rewatches_have_independent_dates_and_merge_without_duplicates() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        store.save_catalog(&catalog(1), TODAY, true)?;
+        assert!(store.record_rewatch(&KEY, TODAY).is_err());
+        let original = "2026-11-18";
+        store.set_watched(&KEY, true, Some(original))?;
+        let first = store.record_rewatch(&KEY, TODAY)?;
+        let second = store.record_rewatch(&KEY, TODAY)?;
+        assert_ne!(first, second);
+        store.update_rewatch(&first, Some("2026-11-20"))?;
+        let history = store.watch_history(None, TODAY, false)?;
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[0].rewatch_id.as_deref(), Some(second.as_str()));
+        assert_eq!(history[2].watched_on.as_deref(), Some(original));
+        assert!(history[2].rewatch_id.is_none());
+        let target = Store::open(":memory:".into())?;
+        let backup = store.export_backup()?;
+        target.import_backup(&backup, false)?;
+        target.import_backup(&backup, true)?;
+        assert_eq!(target.watch_history(None, TODAY, false)?, history);
+        target.remove_rewatch(&second)?;
+        assert_eq!(target.watch_history(None, TODAY, false)?.len(), 2);
+        assert_eq!(
+            target.dashboard(TODAY, TODAY)?.following[0].watched_count,
+            1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn notes_survive_refresh_and_backup_merge_preserves_local_text() -> Result<()> {
+        let source = Store::open(":memory:".into())?;
+        let mut show = catalog(1);
+        source.save_catalog(&show, TODAY, true)?;
+        let series_note = PersonalNote {
+            series_id: 1,
+            episode: None,
+            text: "Come back later".into(),
+        };
+        let episode_note = PersonalNote {
+            series_id: 1,
+            episode: Some(KEY),
+            text: "At 12:00\nLook again".into(),
+        };
+        source.set_note(&series_note)?;
+        source.set_note(&episode_note)?;
+        show.episodes.clear();
+        source.save_catalog(&show, TODAY, false)?;
+        let backup = source.export_backup()?;
+        let target = Store::open(":memory:".into())?;
+        target.import_backup(&backup, false)?;
+        assert_eq!(
+            target.series_notes(1)?,
+            vec![series_note.clone(), episode_note]
+        );
+        let local = PersonalNote {
+            text: "Local update".into(),
+            ..series_note
+        };
+        target.set_note(&local)?;
+        target.import_backup(&backup, true)?;
+        assert_eq!(target.series_notes(1)?[0], local);
+        target.set_note(&PersonalNote {
+            text: " ".into(),
+            ..local
+        })?;
+        assert_eq!(target.series_notes(1)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn saved_views_resolve_label_names_after_restoring_into_a_different_library() -> Result<()> {
+        let source = Store::open(":memory:".into())?;
+        source.create_label("Monday")?;
+        let original = source.dashboard(TODAY, TODAY)?.labels[0].id;
+        let queue = ViewOptions::Queue {
+            newest_first: false,
+            pinned_only: true,
+            deferred: false,
+        };
+        source.save_view("Next", Some(original), &queue)?;
+        assert_eq!(
+            source.save_view(" next ", None, &queue),
+            Err(CoreError::DuplicateSavedView)
+        );
+        source.rename_label(original, "Evening")?;
+        let target = Store::open(":memory:".into())?;
+        target.create_label("Existing")?;
+        let backup = source.export_backup()?;
+        target.import_backup(&backup, true)?;
+        let snapshot = target.dashboard(TODAY, TODAY)?;
+        let label = snapshot
+            .labels
+            .iter()
+            .find(|label| label.name == "Evening")
+            .ok_or(CoreError::InvalidItem)?;
+        assert_ne!(label.id, original);
+        assert_eq!(snapshot.saved_views[0].label_id, Some(label.id));
+        assert_eq!(snapshot.saved_views[0].options, queue);
+        target.delete_label(label.id)?;
+        assert_eq!(
+            target.dashboard(TODAY, TODAY)?.saved_views[0].label_id,
+            None
+        );
+        target.remove_view(snapshot.saved_views[0].id)?;
+        assert!(target.dashboard(TODAY, TODAY)?.saved_views.is_empty());
+        Ok(())
     }
 
     #[test]

@@ -261,4 +261,28 @@
         <item quantity="many">Vybráno %d seriálu</item>
         <item quantity="other">Vybráno %d seriálů</item>
     </plurals>
+    <string name="nav_today">Dnes</string>
+    <string name="start_on_today">Po spuštění otevřít Dnes</string>
+    <string name="today_premieres">Dnešní premiéry</string>
+    <string name="today_returned">Díly dnes vrácené do fronty</string>
+    <string name="today_empty">Dnes tu nejsou žádné premiéry ani díly ke sledování.</string>
+    <string name="saved_views">Uložené pohledy</string>
+    <string name="save_view">Uložit aktuální pohled</string>
+    <string name="view_name">Název pohledu</string>
+    <string name="views_empty">Ulož si aktuální filtry pro další použití.</string>
+    <string name="remove_view">Odebrat pohled</string>
+    <string name="status_view_saved">Pohled byl uložen.</string>
+    <string name="status_view_removed">Pohled byl odebrán.</string>
+    <string name="error_view_name">Zadej název o délce 1 až 50 znaků bez řídicích znaků.</string>
+    <string name="error_view_duplicate">Pohled s tímto názvem už existuje.</string>
+    <string name="record_rewatch">Zhlédnuto znovu</string>
+    <string name="history_rewatch">Opakované zhlédnutí</string>
+    <string name="status_rewatch_saved">Opakované zhlédnutí bylo zaznamenáno.</string>
+    <string name="remove_rewatch">Odebrat opakované zhlédnutí</string>
+    <string name="status_rewatch_removed">Opakované zhlédnutí bylo odebráno.</string>
+    <string name="personal_note">Osobní poznámka</string>
+    <string name="edit_note">Upravit poznámku</string>
+    <string name="status_note_saved">Poznámka byla uložena.</string>
+    <string name="error_note">Použij nejvýše 2 000 znaků bez řídicích znaků.</string>
+    <string name="note_hint">Uložením prázdného pole poznámku odstraníš.</string>
 </resources>
