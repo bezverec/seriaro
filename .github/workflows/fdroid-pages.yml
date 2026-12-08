@@ -60,6 +60,11 @@ jobs:
         with:
           path: site
 
+      # The upload can finish before the artifact is visible to deploy-pages.
+      # https://github.com/actions/deploy-pages/issues/451
+      - name: Allow the Pages artifact to become visible
+        run: sleep 60
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
