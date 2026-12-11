@@ -277,4 +277,35 @@
     <string name="status_note_saved">La noto estis konservita.</string>
     <string name="error_note">Uzu ĝis 2 000 signojn sen stirsignoj.</string>
     <string name="note_hint">Konservu la malplenan kampon por forigi la noton.</string>
+    <string name="search_library">Serĉi en la biblioteko</string>
+    <string name="search_catalog">Katalogo de TVmaze</string>
+    <string name="search_library_hint">Titolo, epizodkodo aŭ noto</string>
+    <string name="search_library_empty">Neniuj kongruaj serioj, epizodoj aŭ notoj.</string>
+    <string name="catalog_status_filter">Stato · %1$s</string>
+    <string name="catalog_genre_filter">Ĝenro · %1$s</string>
+    <string name="catalog_status_unknown">Nekonata</string>
+    <string name="catalog_status_running">Daŭras</string>
+    <string name="catalog_status_ended">Finiĝis</string>
+    <string name="catalog_status_undecided">Ankoraŭ nedecidita</string>
+    <string name="catalog_status_development">Evoluigata</string>
+    <string name="runtime_minutes">%1$d min</string>
+    <string name="history_period">Spektoperiodo</string>
+    <string name="history_month">Ĉi tiu monato</string>
+    <string name="history_year">Ĉi tiu jaro</string>
+    <string name="history_from">De</string>
+    <string name="history_until">Ĝis</string>
+    <string name="error_history_period">Enigu validan datintervalon finiĝantan hodiaŭ aŭ pli frue.</string>
+    <string name="history_range">%1$s – %2$s</string>
+    <string name="history_first_count">Unuaj spektadoj · %1$d</string>
+    <string name="history_repeat_count">Ripetaj spektadoj · %1$d</string>
+    <string name="history_known_time">Konata spektotempo · %1$d h %2$d min</string>
+    <string name="plan_time">Tempo por spekti</string>
+    <string name="plan_time_minutes">Disponeblaj minutoj</string>
+    <string name="plan_time_selected">Mi havas %1$d min</string>
+    <string name="plan_time_clear">Forigi la tempofiltrilon</string>
+    <string name="plan_time_empty">Neniu sekva epizodo kun konata daŭro taŭgas por ĉi tiu tempo.</string>
+    <plurals name="history_unknown_duration">
+        <item quantity="one">Daŭro nekonata por %d spektado</item>
+        <item quantity="other">Daŭro nekonata por %d spektadoj</item>
+    </plurals>
 </resources>

@@ -76,6 +76,7 @@ import org.seriaro.core.Premiere
 import org.seriaro.core.PremiereChange
 import org.seriaro.core.PremierePolicy
 import org.seriaro.core.Series
+import org.seriaro.core.SeriesStatus
 import org.seriaro.core.SeriesProgress
 import org.seriaro.core.SeriesLabel
 
@@ -135,6 +136,10 @@ internal fun FollowingPage(
     changeQuery: (String) -> Unit,
     filter: FollowingFilter,
     changeFilter: (FollowingFilter) -> Unit,
+    status: SeriesStatus?,
+    genre: String?,
+    onStatus: (SeriesStatus?) -> Unit,
+    onGenre: (String?) -> Unit,
     labels: List<SeriesLabel>,
     labelId: UInt?,
     onLabelFilter: (UInt?) -> Unit,
@@ -150,13 +155,15 @@ internal fun FollowingPage(
     savedViews: @Composable () -> Unit,
 ) {
     val nextBySeries = remember(continueWatching) { continueWatching.associateBy { it.episode.seriesId } }
-    val visible by produceState<List<SeriesProgress>?>(null, series, query, filter, labelId) {
-        value = model.filteredFollowing(series, query, filter, labelId)
+    val visible by produceState<List<SeriesProgress>?>(null, series, query, filter, labelId, status, genre) {
+        value = model.filteredFollowing(series, query, filter, labelId, status, genre)
     }
     val labelsById = remember(labels) { labels.associateBy { it.id } }
-    var selecting by rememberSaveable(query, filter, labelId) { mutableStateOf(false) }
-    var selectedIds by rememberSaveable(query, filter, labelId) { mutableStateOf(longArrayOf()) }
-    var chooseLabel by rememberSaveable(query, filter, labelId) { mutableStateOf(false) }
+    val statuses = remember(series) { series.map { it.series.status }.distinct() }
+    val genres = remember(series) { series.flatMap { it.series.genres }.distinct() }
+    var selecting by rememberSaveable(query, filter, labelId, status, genre) { mutableStateOf(false) }
+    var selectedIds by rememberSaveable(query, filter, labelId, status, genre) { mutableStateOf(longArrayOf()) }
+    var chooseLabel by rememberSaveable(query, filter, labelId, status, genre) { mutableStateOf(false) }
     val selected = visible.orEmpty().filter { it.series.id.toLong() in selectedIds }
     val stopSelecting = {
         chooseLabel = false
@@ -213,6 +220,7 @@ internal fun FollowingPage(
                     }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CatalogFilters(statuses, genres, status, genre, enabled, onStatus, onGenre)
                     LabelFilter(labels, labelId, enabled, onLabelFilter)
                     savedViews()
                 }
@@ -272,6 +280,7 @@ internal fun FollowingPage(
                 }
                 SeriesPosterRow(progress.series, model::loadPoster) {
                     Text(progress.series.name, style = MaterialTheme.typography.titleLarge)
+                    CatalogDetails(progress.series)
                     progress.series.firstAirDate?.let { Subtle(dateLabel(it)) }
                     if (progress.archived) Subtle(stringResource(R.string.archived))
                     if (progress.paused) Subtle(stringResource(R.string.following_paused))
@@ -370,6 +379,7 @@ internal fun PlannedPage(
             BorderedPanel {
                 SeriesPosterRow(series, model::loadPoster) {
                     Text(series.name, style = MaterialTheme.typography.titleLarge)
+                    CatalogDetails(series)
                     series.firstAirDate?.let { Subtle(dateLabel(it)) }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         ActionButton(R.string.follow, enabled, primary = true) { onFollow(series) }
@@ -427,6 +437,7 @@ internal fun SearchScreen(
     follow: (Series) -> Unit,
     pair: (Series) -> Unit,
     cancelPairing: () -> Unit,
+    onLibrary: () -> Unit,
 ) {
     var query by rememberSaveable(legacy?.id?.toLong()) { mutableStateOf(legacy?.name ?: state.lastQuery) }
     val focus = LocalFocusManager.current
@@ -446,6 +457,8 @@ internal fun SearchScreen(
             if (legacy != null) {
                 Subtle(stringResource(R.string.pair_search_hint, legacy.name))
                 ActionButton(R.string.cancel, !state.busy, onClick = cancelPairing)
+            } else {
+                ActionButton(R.string.search_library, !state.busy, onClick = onLibrary)
             }
             OutlinedTextField(
                 query,
@@ -465,6 +478,7 @@ internal fun SearchScreen(
             BorderedPanel {
                 SeriesPosterRow(series, model::loadPoster) {
                     Text(series.name, style = MaterialTheme.typography.titleLarge)
+                    CatalogDetails(series)
                     series.firstAirDate?.let { Subtle(dateLabel(it)) }
                     if (series.overview.isNotBlank()) {
                         Text(series.overview, maxLines = 5, overflow = TextOverflow.Ellipsis)
@@ -565,6 +579,7 @@ internal fun SeriesDetail(
             }
             SeriesPosterRow(series, loadPoster, posterWidth = 92.dp) {
                 Text(series.name, style = MaterialTheme.typography.headlineMedium)
+                CatalogDetails(series)
                 series.firstAirDate?.let { Subtle(dateLabel(it)) }
                 if (archived) Subtle(stringResource(R.string.archived))
                 if (paused) Subtle(stringResource(R.string.following_paused))
@@ -644,6 +659,7 @@ internal fun SeriesDetail(
                     Text(ep.name.ifBlank { stringResource(R.string.untitled_episode) }, style = MaterialTheme.typography.titleLarge)
                 }
                 ep.airDate?.let { Subtle(dateLabel(it)) }
+                ep.runtimeMinutes?.let { RuntimeLabel(it) }
                 if (hideDetails) {
                     ActionButton(R.string.reveal_episode_details) { revealed = true }
                 } else if (ep.overview.isNotBlank()) {

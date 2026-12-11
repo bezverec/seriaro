@@ -285,4 +285,37 @@
     <string name="status_note_saved">Нотатку збережено.</string>
     <string name="error_note">Використовуйте до 2 000 символів без керівних символів.</string>
     <string name="note_hint">Збережіть порожнє поле, щоб вилучити нотатку.</string>
+    <string name="search_library">Пошук у бібліотеці</string>
+    <string name="search_catalog">Каталог TVmaze</string>
+    <string name="search_library_hint">Назва, код епізоду або нотатка</string>
+    <string name="search_library_empty">Відповідних серіалів, епізодів або нотаток немає.</string>
+    <string name="catalog_status_filter">Стан · %1$s</string>
+    <string name="catalog_genre_filter">Жанр · %1$s</string>
+    <string name="catalog_status_unknown">Невідомий</string>
+    <string name="catalog_status_running">Виходить</string>
+    <string name="catalog_status_ended">Завершено</string>
+    <string name="catalog_status_undecided">Ще не визначено</string>
+    <string name="catalog_status_development">У розробці</string>
+    <string name="runtime_minutes">%1$d хв</string>
+    <string name="history_period">Період перегляду</string>
+    <string name="history_month">Цього місяця</string>
+    <string name="history_year">Цього року</string>
+    <string name="history_from">Від</string>
+    <string name="history_until">До</string>
+    <string name="error_history_period">Введіть дійсний діапазон дат, що закінчується сьогодні або раніше.</string>
+    <string name="history_range">%1$s – %2$s</string>
+    <string name="history_first_count">Перші перегляди · %1$d</string>
+    <string name="history_repeat_count">Повторні перегляди · %1$d</string>
+    <string name="history_known_time">Відомий час перегляду · %1$d год %2$d хв</string>
+    <string name="plan_time">Час на перегляд</string>
+    <string name="plan_time_minutes">Доступні хвилини</string>
+    <string name="plan_time_selected">Маю %1$d хв</string>
+    <string name="plan_time_clear">Скинути фільтр часу</string>
+    <string name="plan_time_empty">У цей час не вкладається жоден наступний епізод із відомою тривалістю.</string>
+    <plurals name="history_unknown_duration">
+        <item quantity="one">Тривалість невідома для %d перегляду</item>
+        <item quantity="few">Тривалість невідома для %d переглядів</item>
+        <item quantity="many">Тривалість невідома для %d переглядів</item>
+        <item quantity="other">Тривалість невідома для %d перегляду</item>
+    </plurals>
 </resources>

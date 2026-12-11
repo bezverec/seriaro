@@ -1,4 +1,5 @@
 mod backup_state;
+mod discovery;
 mod exports;
 mod http;
 mod labels;
@@ -160,6 +161,24 @@ impl Default for Settings {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum SeriesStatus {
+    #[default]
+    Unknown = 0,
+    Running = 1,
+    Ended = 2,
+    ToBeDetermined = 3,
+    InDevelopment = 4,
+}
+
+impl SeriesStatus {
+    fn is_unknown(&self) -> bool {
+        *self == Self::Unknown
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, uniffi::Record)]
 pub struct Series {
     pub id: u32,
@@ -170,6 +189,10 @@ pub struct Series {
     pub catalog_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poster_url: Option<String>,
+    #[serde(default, skip_serializing_if = "SeriesStatus::is_unknown")]
+    pub status: SeriesStatus,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub genres: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, uniffi::Record)]
@@ -180,6 +203,8 @@ pub struct Episode {
     pub name: String,
     pub overview: String,
     pub air_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_minutes: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, uniffi::Record)]
@@ -247,6 +272,18 @@ pub fn filter_following_with_label(
     filter: FollowingFilter,
     label_id: Option<u32>,
 ) -> Vec<SeriesProgress> {
+    filter_following_catalog(entries, query, filter, label_id, None, None)
+}
+
+#[uniffi::export]
+pub fn filter_following_catalog(
+    entries: Vec<SeriesProgress>,
+    query: String,
+    filter: FollowingFilter,
+    label_id: Option<u32>,
+    status: Option<SeriesStatus>,
+    genre: Option<String>,
+) -> Vec<SeriesProgress> {
     let query = query.trim().to_lowercase();
     entries
         .into_iter()
@@ -265,6 +302,10 @@ pub fn filter_following_with_label(
             matches_filter
                 && (query.is_empty() || entry.series.name.to_lowercase().contains(&query))
                 && label_id.is_none_or(|id| entry.label_ids.contains(&id))
+                && status.is_none_or(|status| entry.series.status == status)
+                && genre
+                    .as_ref()
+                    .is_none_or(|genre| entry.series.genres.contains(genre))
         })
         .collect()
 }
@@ -318,6 +359,10 @@ pub enum ViewOptions {
     Following {
         query: String,
         filter: FollowingFilter,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<SeriesStatus>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        genre: Option<String>,
     },
     Queue {
         newest_first: bool,
@@ -390,6 +435,36 @@ pub struct WatchHistoryEntry {
     pub episode_name: String,
     pub watched_on: Option<String>,
     pub rewatch_id: Option<String>,
+    pub runtime_minutes: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LibraryMatch {
+    pub series_id: u32,
+    pub series_name: String,
+    pub archived: bool,
+    pub planned: bool,
+    pub episode: Option<EpisodeKey>,
+    pub episode_name: Option<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum HistoryPeriod {
+    Month,
+    Year,
+    Custom { start: String, end: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct PeriodHistory {
+    pub start: String,
+    pub end: String,
+    pub first_viewings: u32,
+    pub repeat_viewings: u32,
+    pub known_minutes: u64,
+    pub unknown_durations: u32,
+    pub entries: Vec<WatchHistoryEntry>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -440,7 +515,12 @@ fn is_false(value: &bool) -> bool {
 
 impl Series {
     fn validate(&self) -> Result<()> {
-        if self.id == 0 || self.name.trim().is_empty() || !valid_air_date(&self.first_air_date) {
+        if self.id == 0
+            || self.name.trim().is_empty()
+            || !valid_air_date(&self.first_air_date)
+            || self.genres.len() > 32
+            || self.genres.iter().any(|genre| !valid_genre(genre))
+        {
             return Err(CoreError::InvalidItem);
         }
         Ok(())
@@ -455,6 +535,7 @@ impl Catalog {
             episode.series_id == self.series.id
                 && episode.number > 0
                 && valid_air_date(&episode.air_date)
+                && episode.runtime_minutes.is_none_or(valid_runtime)
                 && seen.insert((episode.season, episode.number))
         });
         if valid_episodes {
@@ -639,6 +720,58 @@ impl Tracker {
             &today,
             filter == WatchHistoryFilter::Undated,
         )
+    }
+
+    pub fn search_library(&self, query: String, spoiler_free: bool) -> Result<Vec<LibraryMatch>> {
+        self.store.search_library(&query, spoiler_free)
+    }
+
+    pub fn episodes_within(&self, today: String, minutes: u32) -> Result<Vec<NextEpisode>> {
+        parse_date(&today)?;
+        if !valid_runtime(minutes) {
+            return Err(CoreError::InvalidItem);
+        }
+        self.store.episodes_within(&today, minutes)
+    }
+
+    pub fn history_for_period(
+        &self,
+        today: String,
+        period: HistoryPeriod,
+    ) -> Result<PeriodHistory> {
+        let today = parse_date(&today)?;
+        let (start, end) = match period {
+            HistoryPeriod::Month => (today.with_day(1).ok_or(CoreError::InvalidDate)?, today),
+            HistoryPeriod::Year => (today.with_ordinal(1).ok_or(CoreError::InvalidDate)?, today),
+            HistoryPeriod::Custom { start, end } => (parse_date(&start)?, parse_date(&end)?),
+        };
+        if start > end || end > today {
+            return Err(CoreError::InvalidDate);
+        }
+        let start = start.to_string();
+        let end = end.to_string();
+        let entries = self.store.watch_history(Some(&start), &end, false)?;
+        Ok(PeriodHistory {
+            start,
+            end,
+            first_viewings: entries
+                .iter()
+                .filter(|entry| entry.rewatch_id.is_none())
+                .count() as u32,
+            repeat_viewings: entries
+                .iter()
+                .filter(|entry| entry.rewatch_id.is_some())
+                .count() as u32,
+            known_minutes: entries
+                .iter()
+                .filter_map(|entry| entry.runtime_minutes.map(u64::from))
+                .sum(),
+            unknown_durations: entries
+                .iter()
+                .filter(|entry| entry.runtime_minutes.is_none())
+                .count() as u32,
+            entries,
+        })
     }
 
     pub fn record_rewatch(&self, key: EpisodeKey, today: String) -> Result<String> {
@@ -1002,6 +1135,17 @@ fn validate_watch_date(date: Option<&str>, today: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn valid_runtime(minutes: u32) -> bool {
+    (1..=1440).contains(&minutes)
+}
+
+fn valid_genre(genre: &str) -> bool {
+    genre == genre.trim()
+        && !genre.is_empty()
+        && genre.chars().count() <= 50
+        && !genre.chars().any(char::is_control)
 }
 
 fn valid_air_date(date: &Option<String>) -> bool {

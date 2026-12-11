@@ -69,6 +69,7 @@ import org.seriaro.core.NavigationTab
 import org.seriaro.core.PremierePolicy
 import org.seriaro.core.Series
 import org.seriaro.core.ViewOptions
+import org.seriaro.core.SeriesStatus
 import org.seriaro.core.ThemeMode
 import org.seriaro.core.ThemeSettings
 
@@ -183,6 +184,11 @@ private fun TrackerScreen(
     var followingQuery by rememberSaveable { mutableStateOf("") }
     var followingFilter by rememberSaveable { mutableStateOf(FollowingFilter.ACTIVE) }
     var followingLabel by rememberSaveable { mutableStateOf<Long?>(null) }
+    var followingStatus by rememberSaveable { mutableStateOf<SeriesStatus?>(null) }
+    var followingGenre by rememberSaveable { mutableStateOf<String?>(null) }
+    var offlineSearch by rememberSaveable { mutableStateOf(false) }
+    var offlineQuery by rememberSaveable { mutableStateOf("") }
+    var plannedMatch by rememberSaveable { mutableStateOf<Long?>(null) }
     var libraryPage by rememberSaveable { mutableStateOf(LibraryPage.FOLLOWING) }
     var initialPageChosen by rememberSaveable { mutableStateOf(false) }
     var action by rememberSaveable { mutableStateOf<PendingAction?>(null) }
@@ -265,6 +271,11 @@ private fun TrackerScreen(
         pairingId = null
         if (legacy != null && !state.busy) openSeries(legacy)
     }
+    val closePlanned = {
+        if (plannedMatch != null) page = NavigationTab.SEARCH
+        plannedMatch = null
+        libraryPage = LibraryPage.FOLLOWING
+    }
     val hasInternalBack = action != null || pairingId != null || showDetail ||
         legacy != null || page != NavigationTab.FOLLOWING || libraryPage != LibraryPage.FOLLOWING
     BackHandler(enabled = hasInternalBack) {
@@ -274,6 +285,7 @@ private fun TrackerScreen(
             showDetail -> closeDetail()
             legacy != null -> cancelPairing()
             page != NavigationTab.FOLLOWING -> page = NavigationTab.FOLLOWING
+            libraryPage == LibraryPage.PLANNED -> closePlanned()
             libraryPage == LibraryPage.WATCH_STATISTICS -> libraryPage = LibraryPage.WATCH_HISTORY
             libraryPage != LibraryPage.FOLLOWING -> libraryPage = LibraryPage.FOLLOWING
         }
@@ -418,6 +430,7 @@ private fun TrackerScreen(
                                 .selectable(selected = active, role = Role.Tab) {
                                     page = candidate
                                     libraryPage = LibraryPage.FOLLOWING
+                                    plannedMatch = null
                                     showDetail = false
                                     legacyId = null
                                     pairingId = null
@@ -508,6 +521,9 @@ private fun TrackerScreen(
                 page == NavigationTab.FOLLOWING && libraryPage == LibraryPage.TODAY -> TodayPage(
                     today = dashboard.today,
                     continuation = dashboard.continueWatching,
+                    timeBudget = state.timeBudget,
+                    timeChoices = state.timeChoices,
+                    onTimeBudget = model::setTimeBudget,
                     spoilerFree = dashboard.settings.spoilerFree,
                     enabled = canAct,
                     onBack = { libraryPage = LibraryPage.FOLLOWING },
@@ -576,10 +592,10 @@ private fun TrackerScreen(
                     onBack = { libraryPage = LibraryPage.FOLLOWING },
                 )
                 page == NavigationTab.FOLLOWING && libraryPage == LibraryPage.PLANNED -> PlannedPage(
-                    planned = dashboard.planned,
+                    planned = plannedMatch?.let { id -> dashboard.planned.filter { it.id.toLong() == id } } ?: dashboard.planned,
                     enabled = canAct,
                     model = model,
-                    onBack = { libraryPage = LibraryPage.FOLLOWING },
+                    onBack = closePlanned,
                     onSearch = { page = NavigationTab.SEARCH },
                     onFollow = followSeries,
                 )
@@ -591,6 +607,10 @@ private fun TrackerScreen(
                     changeQuery = { followingQuery = it },
                     filter = followingFilter,
                     changeFilter = { followingFilter = it },
+                    status = followingStatus,
+                    genre = followingGenre,
+                    onStatus = { followingStatus = it },
+                    onGenre = { followingGenre = it },
                     labels = dashboard.labels,
                     labelId = followingLabel?.toUInt()?.takeIf { id -> dashboard.labels.any { it.id == id } },
                     onLabelFilter = { followingLabel = it?.toLong() },
@@ -604,7 +624,10 @@ private fun TrackerScreen(
                     },
                     onNewEpisodes = { libraryPage = LibraryPage.NEW_EPISODES },
                     onWatchHistory = { libraryPage = LibraryPage.WATCH_HISTORY },
-                    onPlanned = { libraryPage = LibraryPage.PLANNED },
+                    onPlanned = {
+                        plannedMatch = null
+                        libraryPage = LibraryPage.PLANNED
+                    },
                     onToday = { libraryPage = LibraryPage.TODAY },
                     savedViews = {
                         SavedViewsControl(
@@ -615,19 +638,47 @@ private fun TrackerScreen(
                                 followingQuery = options.query
                                 followingFilter = options.filter
                                 followingLabel = view.labelId?.toLong()
+                                followingStatus = options.status
+                                followingGenre = options.genre
                             },
                             onSave = { name ->
                                 val activeLabel = followingLabel?.toUInt()?.takeIf { id -> dashboard.labels.any { it.id == id } }
-                                model.saveView(name, activeLabel, ViewOptions.Following(followingQuery, followingFilter))
+                                model.saveView(
+                                    name,
+                                    activeLabel,
+                                    ViewOptions.Following(followingQuery, followingFilter, followingStatus, followingGenre),
+                                )
                             },
                             onRemove = model::removeView,
                         )
+                    },
+                )
+                page == NavigationTab.SEARCH && offlineSearch && legacy == null -> OfflineSearchPage(
+                    query = offlineQuery,
+                    onQuery = { offlineQuery = it },
+                    spoilerFree = dashboard.settings.spoilerFree,
+                    enabled = canAct,
+                    model = model,
+                    onCatalog = { offlineSearch = false },
+                    onOpen = { match ->
+                        if (match.planned) {
+                            plannedMatch = match.seriesId.toLong()
+                            page = NavigationTab.FOLLOWING
+                            libraryPage = LibraryPage.PLANNED
+                        } else {
+                            val series = dashboard.following.firstOrNull { it.series.id == match.seriesId }?.series
+                            if (series != null) {
+                                val key = match.episode
+                                if (key == null) openSeries(series) else openEpisode(series, key)
+                            }
+                        }
                     },
                 )
                 page == NavigationTab.SEARCH -> SearchScreen(
                     state, model, legacy, openSeries, followSeries,
                     pair = { pairingId = it.id.toLong() },
                     cancelPairing = cancelPairing,
+                    onLibrary = { offlineSearch = true },
                 )
                 page == NavigationTab.CALENDAR -> CalendarScreen(
                     premieres = dashboard.upcoming,

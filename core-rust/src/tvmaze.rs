@@ -6,7 +6,10 @@ use reqwest::{blocking::Client as HttpClient, header, Url};
 use serde::{de::DeserializeOwned, Deserialize};
 
 use crate::http::{check_status, http_client};
-use crate::{clean_air_date, Catalog, CoreError, Episode, Result, Series};
+use crate::{
+    clean_air_date, valid_genre, valid_runtime, Catalog, CoreError, Episode, Result, Series,
+    SeriesStatus,
+};
 
 const API: &str = "https://api.tvmaze.com";
 const MAX_POSTER_BYTES: usize = 512 * 1024;
@@ -41,6 +44,8 @@ struct Show {
     premiered: Option<String>,
     summary: Option<String>,
     image: Option<ShowImage>,
+    status: Option<String>,
+    genres: Option<Vec<String>>,
     #[serde(rename = "_embedded")]
     embedded: Option<Embedded>,
 }
@@ -67,6 +72,7 @@ struct ShowEpisode {
     name: Option<String>,
     airdate: Option<String>,
     summary: Option<String>,
+    runtime: Option<u32>,
 }
 
 impl Client {
@@ -175,6 +181,22 @@ impl Show {
         if name.is_empty() {
             return None;
         }
+        let status = match self.status.as_deref() {
+            Some("Running") => SeriesStatus::Running,
+            Some("Ended") => SeriesStatus::Ended,
+            Some("To Be Determined") => SeriesStatus::ToBeDetermined,
+            Some("In Development") => SeriesStatus::InDevelopment,
+            _ => SeriesStatus::Unknown,
+        };
+        let mut genres = self
+            .genres
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|genre| valid_genre(genre))
+            .take(32)
+            .collect::<Vec<_>>();
+        genres.sort_unstable();
+        genres.dedup();
         Some(Series {
             id,
             name: name.to_owned(),
@@ -182,6 +204,8 @@ impl Show {
             first_air_date: clean_air_date(self.premiered),
             catalog_url: catalog_url(id),
             poster_url: self.image.and_then(ShowImage::poster_url),
+            status,
+            genres,
         })
     }
 
@@ -208,6 +232,7 @@ impl Show {
                     name: episode.name.unwrap_or_default(),
                     overview: plain_summary(episode.summary.as_deref()),
                     air_date: clean_air_date(episode.airdate),
+                    runtime_minutes: episode.runtime.filter(|&value| valid_runtime(value)),
                 })
             })
             .collect();
@@ -320,10 +345,11 @@ mod tests {
         let show: Show = serde_json::from_str(
             r#"{
           "id":82, "name":"Example", "premiered":"2010-02-14",
+          "status":"Ended", "genres":["Drama","Science-Fiction","Drama"],
           "summary":"<p><b>One</b> &amp; two.</p><p>Three</p>",
           "image":{"medium":"https://static.tvmaze.com/uploads/images/medium_portrait/1/2.jpg"},
           "_embedded":{"episodes":[
-            {"season":1,"number":1,"name":"Pilot","airdate":"2026-11-21","summary":"<p>Intro.</p>"},
+            {"season":1,"number":1,"name":"Pilot","airdate":"2026-11-21","summary":"<p>Intro.</p>","runtime":46},
             {"season":1,"number":2,"name":null,"airdate":null,"summary":null},
             {"season":1,"number":null,"name":"Unnumbered special","airdate":null},
             {"season":1,"number":2,"name":"Duplicate","airdate":"2026-11-22"}
@@ -341,6 +367,10 @@ mod tests {
         assert_eq!(catalog.episodes.len(), 2);
         assert_eq!(catalog.episodes[0].air_date.as_deref(), Some("2026-11-21"));
         assert_eq!(catalog.episodes[0].overview, "Intro.");
+        assert_eq!(catalog.episodes[0].runtime_minutes, Some(46));
+        assert_eq!(catalog.episodes[1].runtime_minutes, None);
+        assert_eq!(catalog.series.status, SeriesStatus::Ended);
+        assert_eq!(catalog.series.genres, ["Drama", "Science-Fiction"]);
         assert_eq!(catalog.episodes[1].air_date, None);
         Ok(())
     }

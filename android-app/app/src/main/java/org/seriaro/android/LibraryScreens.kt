@@ -198,12 +198,15 @@ internal fun WatchHistoryPage(
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 WatchHistoryFilter.entries.forEach { filter ->
-                    ActionButton(filter.label, enabled, primary = state.historyFilter == filter) {
-                        if (state.historyFilter != filter) model.loadWatchHistory(filter)
+                    val active = state.historyPeriod == null && state.historyFilter == filter
+                    ActionButton(filter.label, enabled, primary = active) {
+                        if (!active) model.loadWatchHistory(filter)
                     }
                 }
+                HistoryPeriodButton(enabled, state.historyPeriod != null, model::loadHistoryPeriod)
             }
         }
+        state.periodHistory?.let { period -> item { HistoryPeriodSummary(period) } }
         if (entries == null) {
             item {
                 if (enabled) ActionButton(R.string.retry) { model.loadWatchHistory() }
@@ -219,6 +222,7 @@ internal fun WatchHistoryPage(
                 if (entry.episodeName.isNotBlank()) Text(entry.episodeName)
                 Subtle(entry.watchedOn?.let { dateLabel(it) } ?: stringResource(R.string.history_undated))
                 if (entry.rewatchId != null) Subtle(stringResource(R.string.history_rewatch))
+                if (state.historyPeriod != null) entry.runtimeMinutes?.let { RuntimeLabel(it) }
                 ActionButton(R.string.edit_watch_date, enabled) { model.editWatchDate(entry) }
             }
         }

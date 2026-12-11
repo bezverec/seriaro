@@ -41,7 +41,9 @@ fn view_name(name: &str) -> Result<(&str, String)> {
 
 fn valid_options(options: &ViewOptions) -> bool {
     match options {
-        ViewOptions::Following { query, .. } => query.chars().count() <= 200,
+        ViewOptions::Following { query, genre, .. } => {
+            query.chars().count() <= 200 && genre.as_deref().is_none_or(crate::valid_genre)
+        }
         ViewOptions::Queue { .. } => true,
     }
 }

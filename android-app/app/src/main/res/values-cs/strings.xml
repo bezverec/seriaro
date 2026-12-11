@@ -285,4 +285,37 @@
     <string name="status_note_saved">Poznámka byla uložena.</string>
     <string name="error_note">Použij nejvýše 2 000 znaků bez řídicích znaků.</string>
     <string name="note_hint">Uložením prázdného pole poznámku odstraníš.</string>
+    <string name="search_library">Hledat v knihovně</string>
+    <string name="search_catalog">Katalog TVmaze</string>
+    <string name="search_library_hint">Název, kód dílu nebo poznámka</string>
+    <string name="search_library_empty">Žádné odpovídající seriály, díly ani poznámky.</string>
+    <string name="catalog_status_filter">Stav · %1$s</string>
+    <string name="catalog_genre_filter">Žánr · %1$s</string>
+    <string name="catalog_status_unknown">Neznámý</string>
+    <string name="catalog_status_running">Vychází</string>
+    <string name="catalog_status_ended">Ukončený</string>
+    <string name="catalog_status_undecided">Zatím nerozhodnuto</string>
+    <string name="catalog_status_development">Ve vývoji</string>
+    <string name="runtime_minutes">%1$d min</string>
+    <string name="history_period">Období sledování</string>
+    <string name="history_month">Tento měsíc</string>
+    <string name="history_year">Tento rok</string>
+    <string name="history_from">Od</string>
+    <string name="history_until">Do</string>
+    <string name="error_history_period">Zadej platný rozsah, který končí dnes nebo dřív.</string>
+    <string name="history_range">%1$s – %2$s</string>
+    <string name="history_first_count">První zhlédnutí · %1$d</string>
+    <string name="history_repeat_count">Opakovaná zhlédnutí · %1$d</string>
+    <string name="history_known_time">Známá doba sledování · %1$d h %2$d min</string>
+    <string name="plan_time">Čas na sledování</string>
+    <string name="plan_time_minutes">Kolik máš minut</string>
+    <string name="plan_time_selected">Mám %1$d min</string>
+    <string name="plan_time_clear">Zrušit časový filtr</string>
+    <string name="plan_time_empty">Do tohoto času se nevejde žádný další díl se známou stopáží.</string>
+    <plurals name="history_unknown_duration">
+        <item quantity="one">Stopáž u %d zhlédnutí chybí</item>
+        <item quantity="few">Stopáž u %d zhlédnutí chybí</item>
+        <item quantity="many">Stopáž u %d zhlédnutí chybí</item>
+        <item quantity="other">Stopáž u %d zhlédnutí chybí</item>
+    </plurals>
 </resources>

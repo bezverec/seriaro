@@ -113,6 +113,7 @@ mod tests {
                 name: "Episode title".into(),
                 overview: String::new(),
                 air_date: Some("2026-12-05".into()),
+                runtime_minutes: None,
             },
             watched: false,
         };
@@ -138,6 +139,7 @@ mod tests {
             episode_name: "Tři,\"čtyři\"\r\npět".into(),
             watched_on: None,
             rewatch_id: None,
+            runtime_minutes: None,
         };
         let text =
             String::from_utf8(watch_history(&[entry])).map_err(|_| CoreError::InvalidItem)?;

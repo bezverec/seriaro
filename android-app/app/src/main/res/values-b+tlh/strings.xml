@@ -273,4 +273,34 @@
     <string name="status_note_saved">De\' polpu\' vay\'.</string>
     <string name="error_note">cha\'SaD ngutlh tIlo\'laH. Degh SeHmeH yIlo\'Qo\'.</string>
     <string name="note_hint">De\' teqmeH chImbogh De\' yIpol.</string>
+    <string name="search_library">lut mIrmey polbogh nej</string>
+    <string name="search_catalog">TVmaze tetlh</string>
+    <string name="search_library_hint">pong, lutHom Degh pagh ghItlh</string>
+    <string name="search_library_empty">nejbogh lut mIr, lutHom, ghItlh joq tu\'lu\'be\'.</string>
+    <string name="catalog_status_filter">Dotlh · %1$s</string>
+    <string name="catalog_genre_filter">Segh · %1$s</string>
+    <string name="catalog_status_unknown">Sovlu\'be\'</string>
+    <string name="catalog_status_running">taH</string>
+    <string name="catalog_status_ended">rIn</string>
+    <string name="catalog_status_undecided">wuqlu\'be\'</string>
+    <string name="catalog_status_development">chenmoHlu\'lI\'</string>
+    <string name="runtime_minutes">%1$d tup</string>
+    <string name="history_period">bejmeH poH</string>
+    <string name="history_month">jarvam</string>
+    <string name="history_year">DISvam</string>
+    <string name="history_from">tagh</string>
+    <string name="history_until">rIn</string>
+    <string name="error_history_period">jajmey lugh tIwIv. DaHjaj pagh jaj vorgh yIwIv.</string>
+    <string name="history_range">%1$s – %2$s</string>
+    <string name="history_first_count">bejlu\' wa\'DIch · %1$d</string>
+    <string name="history_repeat_count">bejqa\'lu\' · %1$d</string>
+    <string name="history_known_time">bejmeH poH Sovlu\'bogh · %1$d rep %2$d tup</string>
+    <string name="plan_time">bejmeH poH</string>
+    <string name="plan_time_minutes">tupmey lulo\'lu\'laHbogh</string>
+    <string name="plan_time_selected">%1$d tup vIghaj</string>
+    <string name="plan_time_clear">poH nejmeH De\' yIteq</string>
+    <string name="plan_time_empty">poHvamDaq vebbogh lutHom bejlu\'laHbogh tu\'lu\'be\'.</string>
+    <plurals name="history_unknown_duration">
+        <item quantity="other">%d bejpu\'ghach poH Sovlu\'be\'</item>
+    </plurals>
 </resources>

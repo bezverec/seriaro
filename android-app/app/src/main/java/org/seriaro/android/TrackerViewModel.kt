@@ -24,9 +24,13 @@ import org.seriaro.core.Episode
 import org.seriaro.core.EpisodeKey
 import org.seriaro.core.EpisodeState
 import org.seriaro.core.FollowingFilter
+import org.seriaro.core.HistoryPeriod
+import org.seriaro.core.LibraryMatch
+import org.seriaro.core.PeriodHistory
 import org.seriaro.core.LibraryAction
 import org.seriaro.core.PersonalNote
 import org.seriaro.core.PremierePolicy
+import org.seriaro.core.SeriesStatus
 import org.seriaro.core.SeriesProgress
 import org.seriaro.core.SeriesLabel
 import org.seriaro.core.SavedView
@@ -38,7 +42,7 @@ import org.seriaro.core.WatchHistoryEntry
 import org.seriaro.core.WatchHistoryFilter
 import org.seriaro.core.WatchStatistics
 import org.seriaro.core.accentUsesDarkText
-import org.seriaro.core.filterFollowingWithLabel
+import org.seriaro.core.filterFollowingCatalog
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 
@@ -98,6 +102,10 @@ internal data class ScreenState(
     val reviewedBackup: ReviewedBackup? = null,
     val watchHistory: List<WatchHistoryEntry>? = null,
     val historyFilter: WatchHistoryFilter = WatchHistoryFilter.THIS_WEEK,
+    val historyPeriod: HistoryPeriod? = null,
+    val periodHistory: PeriodHistory? = null,
+    val timeBudget: UInt? = null,
+    val timeChoices: List<NextEpisode> = emptyList(),
     val editingWatchDate: WatchHistoryEntry? = null,
     val watchDateError: Boolean = false,
     val credentials: CredentialsSummary = CredentialsSummary(),
@@ -338,9 +346,26 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
         copy(watchStatistics = app.tracker.watchStatistics(localDate()))
     }
 
-    fun loadWatchHistory(filter: WatchHistoryFilter = state.value.historyFilter) = operation {
-        copy(watchHistory = app.tracker.watchHistory(localDate(), filter), historyFilter = filter)
+    fun loadWatchHistory(filter: WatchHistoryFilter? = null) = operation {
+        val requested = if (filter == null) this else copy(historyFilter = filter, historyPeriod = null)
+        requested.readHistory(localDate())
     }
+
+    fun loadHistoryPeriod(period: HistoryPeriod) = operation {
+        try {
+            copy(historyPeriod = period).readHistory(localDate())
+        } catch (_: CoreException.InvalidDate) {
+            copy(message = UiMessage.error(R.string.error_history_period))
+        }
+    }
+
+    fun setTimeBudget(minutes: UInt?) = operation {
+        copy(timeBudget = minutes, timeChoices = minutes?.let { app.tracker.episodesWithin(localDate(), it) }.orEmpty())
+    }
+
+    suspend fun searchLibrary(query: String, spoilerFree: Boolean): List<LibraryMatch> =
+        withContext(Dispatchers.IO) { app.tracker.searchLibrary(query, spoilerFree) }
+
 
     fun editWatchDate(entry: WatchHistoryEntry?) = mutable.update {
         if (it.busy) it else it.copy(editingWatchDate = entry, watchDateError = false)
@@ -351,11 +376,7 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
             val id = entry.rewatchId
             if (id == null) app.tracker.updateWatchDate(entry.key, date, localDate())
             else app.tracker.updateRewatchDate(id, date, localDate())
-            copy(
-                watchHistory = app.tracker.watchHistory(localDate(), historyFilter),
-                editingWatchDate = null,
-                watchDateError = false,
-            )
+            readHistory(localDate()).copy(editingWatchDate = null, watchDateError = false)
         } catch (_: CoreException.InvalidDate) {
             copy(watchDateError = true)
         }
@@ -376,7 +397,9 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
         query: String,
         filter: FollowingFilter,
         labelId: UInt?,
-    ) = withContext(Dispatchers.Default) { filterFollowingWithLabel(entries, query, filter, labelId) }
+        status: SeriesStatus?,
+        genre: String?,
+    ) = withContext(Dispatchers.Default) { filterFollowingCatalog(entries, query, filter, labelId, status, genre) }
 
     suspend fun loadPoster(series: Series): ImageBitmap? = withContext(Dispatchers.IO) {
         try {
@@ -558,9 +581,18 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
             editingNote = editingNote?.takeIf { it.seriesId == updatedDetail?.id },
             queueLabel = activeQueueLabel,
             watchStatistics = watchStatistics?.let { app.tracker.watchStatistics(today) },
-            watchHistory = watchHistory?.let { app.tracker.watchHistory(today, historyFilter) },
+            timeChoices = timeBudget?.let { app.tracker.episodesWithin(today, it) }.orEmpty(),
         )
-        return if (newEpisodes == null) refreshed else refreshed.loadQueue(today)
+        val withHistory = if (watchHistory == null) refreshed else refreshed.readHistory(today)
+        return if (newEpisodes == null) withHistory else withHistory.loadQueue(today)
+    }
+
+    private fun ScreenState.readHistory(today: String): ScreenState {
+        val period = historyPeriod?.let { app.tracker.historyForPeriod(today, it) }
+        return copy(
+            watchHistory = period?.entries ?: app.tracker.watchHistory(today, historyFilter),
+            periodHistory = period,
+        )
     }
 
     private fun ScreenState.loadQueue(today: String): ScreenState {

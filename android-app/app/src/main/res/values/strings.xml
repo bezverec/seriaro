@@ -287,4 +287,35 @@
     <string name="status_note_saved">Note saved.</string>
     <string name="error_note">Use up to 2,000 characters and avoid control characters.</string>
     <string name="note_hint">Save an empty field to remove the note.</string>
+    <string name="search_library">Search library</string>
+    <string name="search_catalog">TVmaze catalog</string>
+    <string name="search_library_hint">Title, episode code or note</string>
+    <string name="search_library_empty">No matching series, episodes or notes.</string>
+    <string name="catalog_status_filter">Status · %1$s</string>
+    <string name="catalog_genre_filter">Genre · %1$s</string>
+    <string name="catalog_status_unknown">Unknown</string>
+    <string name="catalog_status_running">Running</string>
+    <string name="catalog_status_ended">Ended</string>
+    <string name="catalog_status_undecided">To be determined</string>
+    <string name="catalog_status_development">In development</string>
+    <string name="runtime_minutes">%1$d min</string>
+    <string name="history_period">Viewing period</string>
+    <string name="history_month">This month</string>
+    <string name="history_year">This year</string>
+    <string name="history_from">From</string>
+    <string name="history_until">Through</string>
+    <string name="error_history_period">Enter a valid date range ending today or earlier.</string>
+    <string name="history_range">%1$s – %2$s</string>
+    <string name="history_first_count">First viewings · %1$d</string>
+    <string name="history_repeat_count">Rewatches · %1$d</string>
+    <string name="history_known_time">Known viewing time · %1$d h %2$d min</string>
+    <string name="plan_time">Time to watch</string>
+    <string name="plan_time_minutes">Available minutes</string>
+    <string name="plan_time_selected">I have %1$d min</string>
+    <string name="plan_time_clear">Clear time filter</string>
+    <string name="plan_time_empty">No next episodes fit this time with a known duration.</string>
+    <plurals name="history_unknown_duration">
+        <item quantity="one">Duration unavailable for %d viewing</item>
+        <item quantity="other">Duration unavailable for %d viewings</item>
+    </plurals>
 </resources>

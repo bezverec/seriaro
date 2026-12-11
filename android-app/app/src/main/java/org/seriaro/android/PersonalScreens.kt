@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -21,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import org.seriaro.core.Episode
 import org.seriaro.core.EpisodeKey
@@ -29,16 +31,32 @@ import org.seriaro.core.PersonalNote
 import org.seriaro.core.SavedView
 import org.seriaro.core.TodayOverview
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TodayPage(
     today: TodayOverview,
     continuation: List<NextEpisode>,
+    timeBudget: UInt?,
+    timeChoices: List<NextEpisode>,
+    onTimeBudget: (UInt?) -> Unit,
     spoilerFree: Boolean,
     enabled: Boolean,
     onBack: () -> Unit,
     onOpen: (EpisodeKey) -> Unit,
     onWatch: (Episode) -> Unit,
 ) {
+    var pickingTime by rememberSaveable { mutableStateOf(false) }
+    if (pickingTime) {
+        TimeBudgetDialog(
+            timeBudget,
+            enabled,
+            onChoose = {
+                pickingTime = false
+                onTimeBudget(it)
+            },
+            onDismiss = { pickingTime = false },
+        )
+    }
     val remaining = remember(today.returned, continuation) {
         val returned = today.returned.map { it.episode.todayKey() }.toSet()
         continuation.filterNot { it.episode.todayKey() in returned }
@@ -48,29 +66,93 @@ internal fun TodayPage(
             ActionButton(R.string.back, onClick = onBack)
             SectionHeading(R.string.nav_today)
             Subtle(dateLabel(today.date))
-        }
-        if (today.premieres.isNotEmpty()) {
-            item { Text(stringResource(R.string.today_premieres), style = MaterialTheme.typography.titleMedium) }
-            items(today.premieres, key = { "premiere-${it.episode.todayKey()}" }) { entry ->
-                TodayEpisode(entry.seriesName, entry.episode, entry.watched, spoilerFree, enabled, onOpen, onWatch)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (timeBudget == null) {
+                    ActionButton(R.string.plan_time, enabled) { pickingTime = true }
+                } else {
+                    SquareButton(stringResource(R.string.plan_time_selected, timeBudget.toInt()), enabled, primary = true) {
+                        pickingTime = true
+                    }
+                    ActionButton(R.string.plan_time_clear, enabled) { onTimeBudget(null) }
+                }
             }
         }
-        if (remaining.isNotEmpty()) {
-            item { Text(stringResource(R.string.continue_watching), style = MaterialTheme.typography.titleMedium) }
-            items(remaining, key = { "continue-${it.episode.todayKey()}" }) { entry ->
+        if (timeBudget != null) {
+            if (timeChoices.isEmpty()) item {
+                BorderedPanel { Subtle(stringResource(R.string.plan_time_empty)) }
+            }
+            items(timeChoices, key = { "timed-${it.episode.todayKey()}" }) { entry ->
                 TodayEpisode(entry.seriesName, entry.episode, false, spoilerFree, enabled, onOpen, onWatch)
             }
-        }
-        if (today.returned.isNotEmpty()) {
-            item { Text(stringResource(R.string.today_returned), style = MaterialTheme.typography.titleMedium) }
-            items(today.returned, key = { "returned-${it.episode.todayKey()}" }) { entry ->
-                TodayEpisode(entry.seriesName, entry.episode, false, spoilerFree, enabled, onOpen, onWatch)
-            }
-        }
-        if (today.premieres.isEmpty() && remaining.isEmpty() && today.returned.isEmpty()) {
-            item { BorderedPanel { Subtle(stringResource(R.string.today_empty)) } }
+        } else {
+            todaySections(today, remaining, spoilerFree, enabled, onOpen, onWatch)
         }
     }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.todaySections(
+    today: TodayOverview,
+    remaining: List<NextEpisode>,
+    spoilerFree: Boolean,
+    enabled: Boolean,
+    onOpen: (EpisodeKey) -> Unit,
+    onWatch: (Episode) -> Unit,
+) {
+    if (today.premieres.isNotEmpty()) {
+        item { Text(stringResource(R.string.today_premieres), style = MaterialTheme.typography.titleMedium) }
+        items(today.premieres, key = { "premiere-${it.episode.todayKey()}" }) { entry ->
+            TodayEpisode(entry.seriesName, entry.episode, entry.watched, spoilerFree, enabled, onOpen, onWatch)
+        }
+    }
+    if (remaining.isNotEmpty()) {
+        item { Text(stringResource(R.string.continue_watching), style = MaterialTheme.typography.titleMedium) }
+        items(remaining, key = { "continue-${it.episode.todayKey()}" }) { entry ->
+            TodayEpisode(entry.seriesName, entry.episode, false, spoilerFree, enabled, onOpen, onWatch)
+        }
+    }
+    if (today.returned.isNotEmpty()) {
+        item { Text(stringResource(R.string.today_returned), style = MaterialTheme.typography.titleMedium) }
+        items(today.returned, key = { "returned-${it.episode.todayKey()}" }) { entry ->
+            TodayEpisode(entry.seriesName, entry.episode, false, spoilerFree, enabled, onOpen, onWatch)
+        }
+    }
+    if (today.premieres.isEmpty() && remaining.isEmpty() && today.returned.isEmpty()) {
+        item { BorderedPanel { Subtle(stringResource(R.string.today_empty)) } }
+    }
+}
+
+@Composable
+private fun TimeBudgetDialog(
+    budget: UInt?,
+    enabled: Boolean,
+    onChoose: (UInt) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var value by rememberSaveable(budget?.toInt()) { mutableStateOf(budget?.toString() ?: "45") }
+    val minutes = value.toUIntOrNull()?.takeIf { it in 1u..1440u }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RectangleShape,
+        title = { Text(stringResource(R.string.plan_time)) },
+        text = {
+            OutlinedTextField(
+                value = value,
+                onValueChange = { value = it.filter { char -> char in '0'..'9' }.take(4) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(stringResource(R.string.plan_time_minutes)) },
+                enabled = enabled,
+                shape = RectangleShape,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            )
+        },
+        confirmButton = {
+            ActionButton(R.string.confirm, enabled && minutes != null, primary = true) {
+                minutes?.let(onChoose)
+            }
+        },
+        dismissButton = { ActionButton(R.string.cancel, onClick = onDismiss) },
+    )
 }
 
 @Composable
@@ -86,6 +168,7 @@ private fun TodayEpisode(
     BorderedPanel(Modifier.clickable(enabled = enabled) { onOpen(episode.todayKey()) }) {
         Text(seriesName, style = MaterialTheme.typography.titleLarge)
         EpisodeCode(episode.season, episode.number)
+        episode.runtimeMinutes?.let { RuntimeLabel(it) }
         if (!spoilerFree || watched) {
             Text(episode.name.ifBlank { stringResource(R.string.untitled_episode) })
         }

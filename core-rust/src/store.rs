@@ -8,6 +8,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, Transact
 use serde::{Deserialize, Serialize};
 
 use crate::backup_state;
+use crate::discovery;
 use crate::labels::{self, BackupLabel};
 use crate::personal::{self, Rewatch};
 use crate::planning::{self, DeferredEpisode};
@@ -20,10 +21,11 @@ use crate::{
     Settings, TodayOverview, ViewOptions, WatchHistoryEntry, WatchStatistics, WatchWeek,
     WatchedSeriesCount,
 };
+use crate::{LibraryMatch, SeriesStatus};
 
 pub(crate) const MAX_BACKUP_BYTES: usize = 32 * 1024 * 1024;
 const SCHEMA_VERSION: u32 = 1;
-const DB_VERSION: u32 = 9;
+const DB_VERSION: u32 = 10;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL);
@@ -152,7 +154,8 @@ impl Store {
                         SELECT 1 FROM episodes e LEFT JOIN watched USING (series_id, season, number)
                         WHERE e.series_id = f.id AND e.air_date < ?1 AND watched.series_id IS NULL
                     ),
-                    (SELECT MIN(air_date) FROM episodes e WHERE e.series_id = f.id AND e.air_date >= ?1)
+                    (SELECT MIN(air_date) FROM episodes e WHERE e.series_id = f.id AND e.air_date >= ?1),
+                    f.catalog_status, f.genres
              FROM following f ORDER BY f.pinned DESC, f.name COLLATE NOCASE, f.id",
         )?;
         let mut label_ids = labels::read_assignments(&conn)?;
@@ -194,14 +197,26 @@ impl Store {
             upcoming: read_premieres(&conn, start, end, false, hide_paused)?,
             premiere_changes: planning::recent_changes(&conn, start, hide_paused, false)?,
             backup_status: backup_state::status(&conn, start)?,
-            continue_watching: read_next_episodes(&conn, start, u32::MAX)?,
+            continue_watching: read_next_episodes(&conn, start, u32::MAX, None)?,
             labels: labels::read(&conn)?,
             planned: read_planned(&conn)?,
         })
     }
 
     pub(crate) fn continue_watching(&self, today: &str, limit: u32) -> Result<Vec<NextEpisode>> {
-        read_next_episodes(&*self.lock()?, today, limit)
+        read_next_episodes(&*self.lock()?, today, limit, None)
+    }
+
+    pub(crate) fn episodes_within(&self, today: &str, minutes: u32) -> Result<Vec<NextEpisode>> {
+        read_next_episodes(&*self.lock()?, today, u32::MAX, Some(minutes))
+    }
+
+    pub(crate) fn search_library(
+        &self,
+        query: &str,
+        spoiler_free: bool,
+    ) -> Result<Vec<LibraryMatch>> {
+        discovery::search(&*self.lock()?, query, spoiler_free)
     }
 
     pub(crate) fn new_episodes(&self, today: &str, newest_first: bool) -> Result<Vec<NextEpisode>> {
@@ -272,7 +287,8 @@ impl Store {
                  UNION ALL
                  SELECT series_id, season, number, watched_on, id FROM rewatches
              )
-             SELECT w.series_id, w.season, w.number, f.name, COALESCE(e.name, ''), w.watched_on, w.rewatch_id
+             SELECT w.series_id, w.season, w.number, f.name, COALESCE(e.name, ''), w.watched_on, w.rewatch_id,
+                    e.runtime_minutes
              FROM viewings w JOIN following f ON f.id = w.series_id
              LEFT JOIN episodes e USING (series_id, season, number)
              WHERE (?1 AND w.watched_on IS NULL)
@@ -291,6 +307,7 @@ impl Store {
                     episode_name: row.get(4)?,
                     watched_on: row.get(5)?,
                     rewatch_id: row.get(6)?,
+                    runtime_minutes: row.get(7)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -799,7 +816,7 @@ impl Store {
     pub(crate) fn premiere_by_key(&self, key: &EpisodeKey) -> Result<Premiere> {
         self.lock()?
             .query_row(
-                "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, f.name
+                "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, f.name, e.runtime_minutes
                  FROM episodes e JOIN following f ON f.id = e.series_id
                  WHERE e.series_id = ?1 AND e.season = ?2 AND e.number = ?3 AND e.air_date IS NOT NULL",
                 params![key.series_id, key.season, key.number],
@@ -868,7 +885,8 @@ impl Store {
         // Read the data and its revision from the same SQLite snapshot.
         let conn = database.transaction()?;
         let mut stmt = conn.prepare(
-            "SELECT id, name, overview, first_air_date, poster_url, archived, premiere_policy, paused, pinned
+            "SELECT id, name, overview, first_air_date, poster_url, archived, premiere_policy, paused, pinned,
+                    catalog_status, genres
              FROM following ORDER BY id",
         )?;
         let series = stmt
@@ -1171,7 +1189,7 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     match version {
         DB_VERSION => return Ok(()),
         0 => tx.execute_batch(SCHEMA_V1)?,
-        1..=8 => {}
+        1..=9 => {}
         _ => return Err(CoreError::DatabaseVersion),
     }
     if version < 2 {
@@ -1235,9 +1253,18 @@ fn migrate(conn: &mut Connection) -> Result<()> {
         planning::migrate(&tx)?;
         backup_state::migrate(&tx)?;
     }
-    personal::migrate(&tx)?;
-    saved_views::migrate(&tx)?;
-    backup_state::migrate_personal_data(&tx)?;
+    if version < 9 {
+        personal::migrate(&tx)?;
+        saved_views::migrate(&tx)?;
+        backup_state::migrate_personal_data(&tx)?;
+    }
+    tx.execute_batch(
+        "ALTER TABLE following ADD COLUMN catalog_status INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE following ADD COLUMN genres TEXT NOT NULL DEFAULT '[]';
+         ALTER TABLE planned_series ADD COLUMN catalog_status INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE planned_series ADD COLUMN genres TEXT NOT NULL DEFAULT '[]';
+         ALTER TABLE episodes ADD COLUMN runtime_minutes INTEGER CHECK (runtime_minutes BETWEEN 1 AND 1440);",
+    )?;
     tx.pragma_update(None, "user_version", DB_VERSION)?;
     tx.commit()?;
     Ok(())
@@ -1266,6 +1293,22 @@ fn write_settings(conn: &Connection, settings: &Settings) -> Result<()> {
 
 fn read_series(row: &Row<'_>) -> rusqlite::Result<Series> {
     let id = row.get(0)?;
+    let status = match row.get::<_, u8>("catalog_status")? {
+        1 => SeriesStatus::Running,
+        2 => SeriesStatus::Ended,
+        3 => SeriesStatus::ToBeDetermined,
+        4 => SeriesStatus::InDevelopment,
+        _ => SeriesStatus::Unknown,
+    };
+    let genre_index = row.as_ref().column_index("genres")?;
+    let genre_json: String = row.get(genre_index)?;
+    let genres = serde_json::from_str(&genre_json).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(
+            genre_index,
+            rusqlite::types::Type::Text,
+            Box::new(error),
+        )
+    })?;
     Ok(Series {
         id,
         name: row.get(1)?,
@@ -1276,12 +1319,14 @@ fn read_series(row: &Row<'_>) -> rusqlite::Result<Series> {
             .get::<_, Option<String>>(4)?
             .as_deref()
             .and_then(clean_poster_url),
+        status,
+        genres,
     })
 }
 
 fn read_planned(conn: &Connection) -> Result<Vec<Series>> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, overview, first_air_date, poster_url
+        "SELECT id, name, overview, first_air_date, poster_url, catalog_status, genres
          FROM planned_series ORDER BY name COLLATE NOCASE, id",
     )?;
     let planned = stmt
@@ -1293,15 +1338,17 @@ fn read_planned(conn: &Connection) -> Result<Vec<Series>> {
 fn insert_planned(conn: &Connection, series: &Series) -> Result<()> {
     let poster = series.poster_url.as_deref().and_then(clean_poster_url);
     conn.execute(
-        "INSERT INTO planned_series(id, name, overview, first_air_date, poster_url)
-         SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS(SELECT 1 FROM following WHERE id = ?1)
+        "INSERT INTO planned_series(id, name, overview, first_air_date, poster_url, catalog_status, genres)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE NOT EXISTS(SELECT 1 FROM following WHERE id = ?1)
          ON CONFLICT(id) DO NOTHING",
         params![
             series.id,
             series.name,
             series.overview,
             series.first_air_date,
-            poster
+            poster,
+            series.status as u8,
+            genre_json(series)?,
         ],
     )?;
     Ok(())
@@ -1315,6 +1362,7 @@ fn read_episode(row: &Row<'_>) -> rusqlite::Result<Episode> {
         name: row.get(3)?,
         overview: row.get(4)?,
         air_date: row.get(5)?,
+        runtime_minutes: row.get("runtime_minutes")?,
     })
 }
 
@@ -1322,7 +1370,8 @@ const WATCHED_JOIN: &str = "LEFT JOIN watched w USING (series_id, season, number
 
 fn read_episodes(conn: &Connection, id: u32) -> Result<Vec<EpisodeState>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, w.series_id IS NOT NULL
+        "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, w.series_id IS NOT NULL,
+                e.runtime_minutes
          FROM episodes e {WATCHED_JOIN} WHERE e.series_id = ? ORDER BY e.season, e.number"
     ))?;
     let results = stmt
@@ -1353,7 +1402,8 @@ fn read_queue(
 ) -> Result<Vec<NextEpisode>> {
     let direction = if newest_first { "DESC" } else { "ASC" };
     let mut stmt = conn.prepare(&format!(
-        "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, f.name, CASE WHEN ?4 = 1 THEN d.until_date END
+        "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, f.name,
+                CASE WHEN ?4 = 1 THEN d.until_date END, e.runtime_minutes
          FROM episodes e JOIN following f ON f.id = e.series_id {WATCHED_JOIN}
          LEFT JOIN episode_deferrals d ON (d.series_id, d.season, d.number) =
               (e.series_id, e.season, e.number)
@@ -1378,9 +1428,14 @@ fn read_queue(
     Ok(results)
 }
 
-fn read_next_episodes(conn: &Connection, today: &str, limit: u32) -> Result<Vec<NextEpisode>> {
+fn read_next_episodes(
+    conn: &Connection,
+    today: &str,
+    limit: u32,
+    time_budget: Option<u32>,
+) -> Result<Vec<NextEpisode>> {
     let mut stmt = conn.prepare(
-        "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, f.name
+        "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, f.name, e.runtime_minutes
          FROM following f
          JOIN episodes e ON e.rowid = (
              SELECT candidate.rowid FROM episodes candidate
@@ -1391,10 +1446,11 @@ fn read_next_episodes(conn: &Connection, today: &str, limit: u32) -> Result<Vec<
                )
              ORDER BY candidate.season, candidate.number LIMIT 1
          )
-         WHERE f.archived = 0 AND f.paused = 0 AND EXISTS (
+         WHERE f.archived = 0 AND f.paused = 0
+         AND ((?3 IS NOT NULL AND e.runtime_minutes <= ?3) OR (?3 IS NULL AND EXISTS (
              SELECT 1 FROM watched w JOIN episodes known USING (series_id, season, number)
              WHERE w.series_id = f.id AND w.season > 0
-         )
+         )))
          AND NOT EXISTS (
              SELECT 1 FROM episode_deferrals d WHERE (d.series_id, d.season, d.number) =
                   (e.series_id, e.season, e.number) AND d.until_date > ?1
@@ -1402,7 +1458,7 @@ fn read_next_episodes(conn: &Connection, today: &str, limit: u32) -> Result<Vec<
          ORDER BY f.name COLLATE NOCASE, f.id LIMIT ?2",
     )?;
     let results = stmt
-        .query_map(params![today, limit], |row| {
+        .query_map(params![today, limit, time_budget], |row| {
             Ok(NextEpisode {
                 episode: read_episode(row)?,
                 series_name: row.get(6)?,
@@ -1475,7 +1531,7 @@ fn read_premieres(
 ) -> Result<Vec<Premiere>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, f.name,
-                w.series_id IS NOT NULL
+                w.series_id IS NOT NULL, e.runtime_minutes
          FROM episodes e JOIN following f ON f.id = e.series_id {WATCHED_JOIN}
          LEFT JOIN notified n ON n.series_id = e.series_id AND n.season = e.season
              AND n.number = e.number AND n.air_date = e.air_date
@@ -1506,11 +1562,13 @@ fn replace_catalog(tx: &Transaction<'_>, catalog: &Catalog, today: Option<&str>)
         .as_deref()
         .or_else(|| today.filter(|_| is_tvmaze(series.id)).map(|_| ""));
     tx.execute(
-        "INSERT INTO following(id, name, overview, first_air_date, last_refresh, poster_url, archived)
-         VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,
+        "INSERT INTO following(id, name, overview, first_air_date, last_refresh, poster_url, archived, catalog_status, genres)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,
          overview=excluded.overview, first_air_date=excluded.first_air_date,
-         last_refresh=excluded.last_refresh, poster_url=excluded.poster_url",
-        params![series.id, series.name, series.overview, series.first_air_date, today, poster, catalog.archived],
+         last_refresh=excluded.last_refresh, poster_url=excluded.poster_url,
+         catalog_status=excluded.catalog_status, genres=excluded.genres",
+        params![series.id, series.name, series.overview, series.first_air_date, today, poster, catalog.archived,
+                series.status as u8, genre_json(series)?],
     )?;
     tx.execute("DELETE FROM episodes WHERE series_id = ?", [series.id])?;
     tx.execute("DELETE FROM planned_series WHERE id = ?", [series.id])?;
@@ -1521,26 +1579,36 @@ fn merge_catalog(tx: &Transaction<'_>, catalog: &Catalog) -> Result<()> {
     let series = &catalog.series;
     let poster = series.poster_url.as_deref().and_then(clean_poster_url);
     tx.execute(
-        "INSERT INTO following(id, name, overview, first_air_date, poster_url, archived)
-         VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE
-         SET poster_url=COALESCE(NULLIF(following.poster_url, ''), excluded.poster_url)",
+        "INSERT INTO following(id, name, overview, first_air_date, poster_url, archived, catalog_status, genres)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE
+         SET poster_url=COALESCE(NULLIF(following.poster_url, ''), excluded.poster_url),
+             catalog_status=COALESCE(NULLIF(following.catalog_status, 0), excluded.catalog_status),
+             genres=COALESCE(NULLIF(following.genres, '[]'), excluded.genres)",
         params![
             series.id,
             series.name,
             series.overview,
             series.first_air_date,
             poster,
-            catalog.archived
+            catalog.archived,
+            series.status as u8,
+            genre_json(series)?,
         ],
     )?;
     tx.execute("DELETE FROM planned_series WHERE id = ?", [series.id])?;
     insert_episodes(tx, catalog)
 }
 
+fn genre_json(series: &Series) -> Result<String> {
+    serde_json::to_string(&series.genres).map_err(|_| CoreError::Database)
+}
+
 fn insert_episodes(tx: &Transaction<'_>, catalog: &Catalog) -> Result<()> {
     let mut stmt = tx.prepare_cached(
-        "INSERT OR IGNORE INTO episodes(series_id, season, number, name, overview, air_date)
-         VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO episodes(series_id, season, number, name, overview, air_date, runtime_minutes)
+         VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(series_id, season, number) DO UPDATE SET
+         runtime_minutes = COALESCE(episodes.runtime_minutes, excluded.runtime_minutes)
+         WHERE episodes.runtime_minutes IS NULL AND excluded.runtime_minutes IS NOT NULL",
     )?;
     for episode in &catalog.episodes {
         stmt.execute(params![
@@ -1549,7 +1617,8 @@ fn insert_episodes(tx: &Transaction<'_>, catalog: &Catalog) -> Result<()> {
             episode.number,
             episode.name,
             episode.overview,
-            episode.air_date
+            episode.air_date,
+            episode.runtime_minutes,
         ])?;
     }
     Ok(())
@@ -1654,6 +1723,8 @@ mod tests {
                 first_air_date: None,
                 catalog_url: catalog_url(id),
                 poster_url: None,
+                status: SeriesStatus::Unknown,
+                genres: Vec::new(),
             },
             episodes: vec![Episode {
                 series_id: id,
@@ -1662,9 +1733,151 @@ mod tests {
                 name: "Pilot".into(),
                 overview: String::new(),
                 air_date: Some(TODAY.into()),
+                runtime_minutes: None,
             }],
             archived: false,
         }
+    }
+
+    #[test]
+    fn time_budget_uses_the_next_released_episode_with_a_known_duration() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        let mut long = catalog(1);
+        long.episodes[0].air_date = Some("2026-11-18".into());
+        long.episodes[0].runtime_minutes = Some(60);
+        long.episodes.push(Episode {
+            number: 2,
+            runtime_minutes: Some(20),
+            ..long.episodes[0].clone()
+        });
+        let mut short = catalog(2);
+        short.episodes[0].air_date = Some("2026-11-19".into());
+        short.episodes[0].runtime_minutes = Some(45);
+        let mut unknown = catalog(3);
+        unknown.episodes[0].air_date = Some("2026-11-19".into());
+        for show in [&long, &short, &unknown] {
+            store.save_catalog(show, TODAY, true)?;
+        }
+        let choices = store.episodes_within(TODAY, 45)?;
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].episode.series_id, 2);
+        store.set_watched(&KEY, true, Some(TODAY))?;
+        let deferred = EpisodeKey {
+            series_id: 2,
+            ..KEY
+        };
+        store.set_deferral(&deferred, Some("2026-11-22"), TODAY)?;
+        let choices = store.episodes_within(TODAY, 45)?;
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].episode.number, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn local_search_can_find_plans_and_notes_without_leaking_unwatched_details() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        let mut show = catalog(1);
+        show.episodes[0].name = "Cliffhanger".into();
+        store.save_catalog(&show, TODAY, true)?;
+        store.set_note(&PersonalNote {
+            series_id: 1,
+            episode: Some(KEY),
+            text: "Česká poznámka".into(),
+        })?;
+        let planned = catalog(ID_NAMESPACE + 2).series;
+        store.save_for_later(&planned)?;
+        assert!(store.search_library(&planned.name, true)?[0].planned);
+        assert!(store.search_library("cliffhanger", true)?.is_empty());
+        assert!(store.search_library("ČESKÁ", true)?.is_empty());
+        let code = store.search_library("S01E01", true)?;
+        assert_eq!(code[0].episode, Some(KEY));
+        assert!(code[0].episode_name.is_none() && code[0].note.is_none());
+        assert_eq!(
+            store.search_library("česká", false)?[0].note.as_deref(),
+            Some("Česká poznámka")
+        );
+        store.set_watched(&KEY, true, Some(TODAY))?;
+        store.set_archived(1, true)?;
+        assert!(store.search_library("Cliffhanger", true)?[0].archived);
+        Ok(())
+    }
+
+    #[test]
+    fn catalog_filters_and_period_counts_survive_a_backup() -> Result<()> {
+        use crate::{filter_following_catalog, HistoryPeriod};
+
+        let tracker = crate::Tracker::open(":memory:".into())?;
+        let mut show = catalog(1);
+        show.series.status = SeriesStatus::Ended;
+        show.series.genres = vec!["Science-Fiction".into()];
+        show.episodes[0].runtime_minutes = Some(45);
+        show.episodes.push(Episode {
+            number: 2,
+            runtime_minutes: None,
+            ..show.episodes[0].clone()
+        });
+        tracker.store.save_catalog(&show, TODAY, true)?;
+        tracker.store.save_catalog(&catalog(2), TODAY, true)?;
+        tracker.store.set_watched(&KEY, true, Some("2026-10-31"))?;
+        tracker.store.record_rewatch(&KEY, "2026-11-02")?;
+        tracker
+            .store
+            .set_watched(&EpisodeKey { number: 2, ..KEY }, true, Some(TODAY))?;
+        let options = ViewOptions::Following {
+            query: String::new(),
+            filter: crate::FollowingFilter::All,
+            status: Some(SeriesStatus::Ended),
+            genre: Some("Science-Fiction".into()),
+        };
+        tracker
+            .store
+            .save_view("Ended science fiction", None, &options)?;
+        let backup = tracker.store.export_backup()?;
+        let restored = crate::Tracker::open(":memory:".into())?;
+        restored.store.import_backup(&backup, false)?;
+        let dashboard = restored.store.dashboard(TODAY, TODAY)?;
+        assert_eq!(dashboard.saved_views[0].options, options);
+        assert_eq!(
+            filter_following_catalog(
+                dashboard.following,
+                String::new(),
+                crate::FollowingFilter::All,
+                None,
+                Some(SeriesStatus::Ended),
+                Some("Science-Fiction".into()),
+            )
+            .len(),
+            1
+        );
+        let month = restored.history_for_period(TODAY.into(), HistoryPeriod::Month)?;
+        assert_eq!((month.first_viewings, month.repeat_viewings), (1, 1));
+        assert_eq!((month.known_minutes, month.unknown_durations), (45, 1));
+        let custom = restored.history_for_period(
+            TODAY.into(),
+            HistoryPeriod::Custom {
+                start: "2026-10-31".into(),
+                end: "2026-11-02".into(),
+            },
+        )?;
+        assert_eq!(
+            (
+                custom.first_viewings,
+                custom.repeat_viewings,
+                custom.known_minutes
+            ),
+            (1, 1, 90)
+        );
+        assert_eq!(
+            restored.history_for_period(
+                TODAY.into(),
+                HistoryPeriod::Custom {
+                    start: "2026-11-19".into(),
+                    end: "2026-11-22".into(),
+                }
+            ),
+            Err(CoreError::InvalidDate)
+        );
+        Ok(())
     }
 
     #[test]
