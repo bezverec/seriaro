@@ -57,7 +57,7 @@ class ContinueWatchingWidgetWorker(context: Context, parameters: WorkerParameter
                 setOnClickPendingIntent(R.id.widget_root, home)
                 episodeRows.forEachIndexed { index, row ->
                     val entry = entries.getOrNull(index)
-                    setViewVisibility(row, if (entry == null) View.GONE else View.VISIBLE)
+                    setViewVisibility(row.container, if (entry == null) View.GONE else View.VISIBLE)
                     if (entry != null) {
                         val episode = entry.episode
                         val code = localized.getString(
@@ -69,11 +69,21 @@ class ContinueWatchingWidgetWorker(context: Context, parameters: WorkerParameter
                             val title = episode.name.ifBlank { localized.getString(R.string.untitled_episode) }
                             localized.getString(R.string.continue_widget_episode, entry.seriesName, code, title)
                         }
-                        setTextViewText(row, label)
+                        setTextViewText(row.title, label)
                         val key = EpisodeKey(episode.seriesId, episode.season, episode.number)
                         setOnClickPendingIntent(
-                            row,
+                            row.title,
                             PendingIntent.getActivity(app, 0, episodeIntent(app, key), PendingIntent.FLAG_IMMUTABLE),
+                        )
+                        val markWatched = localized.getString(R.string.mark_watched)
+                        val seriesAndCode = localized.getString(R.string.notification_episode, entry.seriesName, code)
+                        setContentDescription(
+                            row.watch,
+                            localized.getString(R.string.notification_episode, markWatched, seriesAndCode),
+                        )
+                        setOnClickPendingIntent(
+                            row.watch,
+                            PendingIntent.getBroadcast(app, 0, markWatchedIntent(app, key), PendingIntent.FLAG_IMMUTABLE),
                         )
                     }
                 }
@@ -85,5 +95,11 @@ class ContinueWatchingWidgetWorker(context: Context, parameters: WorkerParameter
         }
     }
 
-    private val episodeRows = intArrayOf(R.id.widget_episode_one, R.id.widget_episode_two, R.id.widget_episode_three)
+    private data class EpisodeRow(val container: Int, val title: Int, val watch: Int)
+
+    private val episodeRows = listOf(
+        EpisodeRow(R.id.widget_row_one, R.id.widget_episode_one, R.id.widget_watch_one),
+        EpisodeRow(R.id.widget_row_two, R.id.widget_episode_two, R.id.widget_watch_two),
+        EpisodeRow(R.id.widget_row_three, R.id.widget_episode_three, R.id.widget_watch_three),
+    )
 }

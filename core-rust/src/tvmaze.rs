@@ -27,6 +27,34 @@ fn local_id(id: u32) -> Option<u32> {
     (1..ID_NAMESPACE).contains(&id).then_some(ID_NAMESPACE | id)
 }
 
+pub(crate) fn shared_show_id(text: &str) -> Option<u32> {
+    if text.len() > 4096 {
+        return None;
+    }
+    text.split_whitespace().find_map(|token| {
+        let token = token.trim_matches(['<', '>', '(', ')', '"', '\'', ',', '.']);
+        let url = Url::parse(token).ok()?;
+        if url.scheme() != "https"
+            || !matches!(url.host_str(), Some("www.tvmaze.com" | "tvmaze.com"))
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.port().is_some()
+        {
+            return None;
+        }
+        let mut segments = url
+            .path()
+            .trim_end_matches('/')
+            .strip_prefix("/shows/")?
+            .split('/');
+        let id = segments.next()?;
+        if !id.bytes().all(|byte| byte.is_ascii_digit()) || segments.nth(1).is_some() {
+            return None;
+        }
+        local_id(id.parse().ok()?)
+    })
+}
+
 pub(crate) struct Client {
     http: HttpClient,
     posters: Mutex<VecDeque<(String, Vec<u8>)>>,
@@ -115,6 +143,14 @@ impl Client {
             .filter_map(|hit| hit.show.into_series())
             .filter(|series| seen.insert(series.id))
             .collect())
+    }
+
+    pub(crate) fn show(&self, id: u32) -> Result<Series> {
+        let path = format!("/shows/{}", id & !ID_NAMESPACE);
+        let show: Show = self.get(&path, &[])?;
+        show.into_series()
+            .filter(|series| series.id == id)
+            .ok_or(CoreError::InvalidItem)
     }
 
     pub(crate) fn lookup_poster(&self, id: u32) -> Result<Option<String>> {
@@ -317,6 +353,30 @@ mod tests {
             catalog_url(ID_NAMESPACE + 82).as_deref(),
             Some("https://www.tvmaze.com/shows/82")
         );
+    }
+
+    #[test]
+    fn reads_only_shared_tvmaze_show_links() {
+        for text in [
+            "Example https://www.tvmaze.com/shows/82/example?shared=true",
+            "Take a look: (https://tvmaze.com/shows/82/)",
+            "https://www.tvmaze.com/shows/82",
+        ] {
+            assert_eq!(shared_show_id(text), Some(ID_NAMESPACE + 82));
+        }
+        for text in [
+            "http://www.tvmaze.com/shows/82",
+            "https://tvmaze.com.evil.example/shows/82",
+            "https://tvmaze.com@evil.example/shows/82",
+            "https://user@tvmaze.com/shows/82",
+            "https://tvmaze.com:8443/shows/82",
+            "https://tvmaze.com/episodes/82",
+            "https://tvmaze.com/shows/82/example/episodes",
+            "https://tvmaze.com/shows/0",
+            "https://tvmaze.com/shows/2147483648",
+        ] {
+            assert_eq!(shared_show_id(text), None, "{text}");
+        }
     }
 
     #[test]

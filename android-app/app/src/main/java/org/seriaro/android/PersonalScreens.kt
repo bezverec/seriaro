@@ -30,6 +30,8 @@ import org.seriaro.core.NextEpisode
 import org.seriaro.core.PersonalNote
 import org.seriaro.core.SavedView
 import org.seriaro.core.TodayOverview
+import org.seriaro.core.ViewingOptions
+import org.seriaro.core.ViewingPlan
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -37,7 +39,7 @@ internal fun TodayPage(
     today: TodayOverview,
     continuation: List<NextEpisode>,
     timeBudget: UInt?,
-    timeChoices: List<NextEpisode>,
+    viewingOptions: ViewingOptions?,
     onTimeBudget: (UInt?) -> Unit,
     spoilerFree: Boolean,
     enabled: Boolean,
@@ -78,6 +80,15 @@ internal fun TodayPage(
             }
         }
         if (timeBudget != null) {
+            val timeChoices = viewingOptions?.choices.orEmpty()
+            val plans = viewingOptions?.plans.orEmpty()
+            if (plans.isNotEmpty()) {
+                item { Text(stringResource(R.string.viewing_plans), style = MaterialTheme.typography.titleMedium) }
+                items(plans, key = { "plan-${it.episodes.first().seriesId}" }) {
+                    ViewingPlanCard(it, spoilerFree, enabled, onOpen)
+                }
+                item { Text(stringResource(R.string.viewing_single_episodes), style = MaterialTheme.typography.titleMedium) }
+            }
             if (timeChoices.isEmpty()) item {
                 BorderedPanel { Subtle(stringResource(R.string.plan_time_empty)) }
             }
@@ -86,6 +97,27 @@ internal fun TodayPage(
             }
         } else {
             todaySections(today, remaining, spoilerFree, enabled, onOpen, onWatch)
+        }
+    }
+}
+
+@Composable
+private fun ViewingPlanCard(
+    plan: ViewingPlan,
+    spoilerFree: Boolean,
+    enabled: Boolean,
+    onOpen: (EpisodeKey) -> Unit,
+) {
+    BorderedPanel {
+        Text(plan.seriesName, style = MaterialTheme.typography.titleLarge)
+        Subtle(stringResource(R.string.viewing_plan_total, plan.totalMinutes.toInt()))
+        for (episode in plan.episodes) {
+            val code = stringResource(R.string.episode_code, episode.season.toInt(), episode.number.toInt())
+            val label = when {
+                spoilerFree || episode.name.isBlank() -> code
+                else -> stringResource(R.string.notification_episode, code, episode.name)
+            }
+            SquareButton(label, enabled) { onOpen(episode.todayKey()) }
         }
     }
 }

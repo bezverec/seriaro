@@ -75,6 +75,10 @@ internal fun SettingsScreen(
     val username = key(state.credentials.webDavUsername) { rememberTextFieldState(state.credentials.webDavUsername) }
     val password = remember { TextFieldState() }
     val enabled = !state.busy
+    val requestNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) model.applySettings(settings.copy(weeklyPremiereDigest = true))
+    }
+    val activity = LocalActivity.current
     Column(
         Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = screenSpacing,
@@ -139,6 +143,17 @@ internal fun SettingsScreen(
             ActionButton(R.string.premiere_change_notifications, enabled, settings.premiereChangeNotifications) {
                 model.applySettings(settings.copy(premiereChangeNotifications = !settings.premiereChangeNotifications))
             }
+            ActionButton(R.string.weekly_premiere_digest, enabled, settings.weeklyPremiereDigest) {
+                val needsPermission = Build.VERSION.SDK_INT >= 33 && activity != null &&
+                    ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED
+                if (!settings.weeklyPremiereDigest && needsPermission) {
+                    requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    model.applySettings(settings.copy(weeklyPremiereDigest = !settings.weeklyPremiereDigest))
+                }
+            }
+            Subtle(stringResource(R.string.weekly_premiere_digest_hint))
             ActionButton(R.string.notifications_action, enabled, onClick = onNotifications)
         }
         BorderedPanel {

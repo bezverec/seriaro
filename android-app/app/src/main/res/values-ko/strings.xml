@@ -303,4 +303,15 @@
     <plurals name="history_unknown_duration">
         <item quantity="other">시청 기록 %d건의 재생 시간 미확인</item>
     </plurals>
+    <string name="viewing_plans">오늘 저녁 시청 계획</string>
+    <string name="viewing_single_episodes">개별 회차</string>
+    <string name="viewing_plan_total">합계 · %1$d분</string>
+    <string name="shared_series">공유된 시리즈</string>
+    <string name="open_shared_series">시리즈 열기</string>
+    <string name="error_shared_series">TVmaze의 시리즈 링크를 공유하여 여기서 열 수 있습니다.</string>
+    <string name="weekly_premiere_digest">주간 공개 예정 요약</string>
+    <string name="weekly_premiere_digest_hint">앞으로 7일간 공개될 회차를 알림 하나로 확인하세요.</string>
+    <plurals name="weekly_premiere_count">
+        <item quantity="other">공개 예정 %d편</item>
+    </plurals>
 </resources>

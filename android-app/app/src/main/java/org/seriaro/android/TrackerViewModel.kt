@@ -41,6 +41,7 @@ import org.seriaro.core.ViewOptions
 import org.seriaro.core.WatchHistoryEntry
 import org.seriaro.core.WatchHistoryFilter
 import org.seriaro.core.WatchStatistics
+import org.seriaro.core.ViewingOptions
 import org.seriaro.core.accentUsesDarkText
 import org.seriaro.core.filterFollowingCatalog
 import java.io.ByteArrayOutputStream
@@ -105,7 +106,7 @@ internal data class ScreenState(
     val historyPeriod: HistoryPeriod? = null,
     val periodHistory: PeriodHistory? = null,
     val timeBudget: UInt? = null,
-    val timeChoices: List<NextEpisode> = emptyList(),
+    val viewingOptions: ViewingOptions? = null,
     val editingWatchDate: WatchHistoryEntry? = null,
     val watchDateError: Boolean = false,
     val credentials: CredentialsSummary = CredentialsSummary(),
@@ -146,6 +147,10 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
         } catch (error: CoreException) {
             cleared.copy(message = UiMessage.error(errorMessage(error)))
         }
+    }
+
+    suspend fun sharedSeries(text: String): Series = withContext(Dispatchers.IO) {
+        app.tracker.sharedSeries(text)
     }
 
     fun follow(series: Series) = operation {
@@ -360,7 +365,7 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
     }
 
     fun setTimeBudget(minutes: UInt?) = operation {
-        copy(timeBudget = minutes, timeChoices = minutes?.let { app.tracker.episodesWithin(localDate(), it) }.orEmpty())
+        copy(timeBudget = minutes, viewingOptions = minutes?.let { app.tracker.viewingOptions(localDate(), it) })
     }
 
     suspend fun searchLibrary(query: String, spoilerFree: Boolean): List<LibraryMatch> =
@@ -581,7 +586,7 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
             editingNote = editingNote?.takeIf { it.seriesId == updatedDetail?.id },
             queueLabel = activeQueueLabel,
             watchStatistics = watchStatistics?.let { app.tracker.watchStatistics(today) },
-            timeChoices = timeBudget?.let { app.tracker.episodesWithin(today, it) }.orEmpty(),
+            viewingOptions = timeBudget?.let { app.tracker.viewingOptions(today, it) },
         )
         val withHistory = if (watchHistory == null) refreshed else refreshed.readHistory(today)
         return if (newEpisodes == null) withHistory else withHistory.loadQueue(today)

@@ -308,4 +308,16 @@
         <item quantity="one">Daŭro nekonata por %d spektado</item>
         <item quantity="other">Daŭro nekonata por %d spektadoj</item>
     </plurals>
+    <string name="viewing_plans">Planoj por la vespero</string>
+    <string name="viewing_single_episodes">Unuopaj epizodoj</string>
+    <string name="viewing_plan_total">Entute · %1$d min</string>
+    <string name="shared_series">Kunhavigita serio</string>
+    <string name="open_shared_series">Malfermi la serion</string>
+    <string name="error_shared_series">Kunhavigu ligilon al serio de TVmaze por malfermi ĝin ĉi tie.</string>
+    <string name="weekly_premiere_digest">Semajna resumo de premieroj</string>
+    <string name="weekly_premiere_digest_hint">Vidu la premierojn de la venontaj sep tagoj en unu sciigo.</string>
+    <plurals name="weekly_premiere_count">
+        <item quantity="one">%d venonta premiero</item>
+        <item quantity="other">%d venontaj premieroj</item>
+    </plurals>
 </resources>

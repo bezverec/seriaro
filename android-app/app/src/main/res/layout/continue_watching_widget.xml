@@ -27,39 +27,90 @@
         android:textColor="#FAFAFA"
         android:textSize="14sp" />
 
-    <TextView
-        android:id="@+id/widget_episode_one"
+    <LinearLayout
+        android:id="@+id/widget_row_one"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:minHeight="38dp"
-        android:ellipsize="end"
         android:gravity="center_vertical"
-        android:maxLines="2"
-        android:textColor="#FAFAFA"
-        android:textSize="14sp"
-        android:visibility="gone" />
+        android:orientation="horizontal"
+        android:visibility="gone">
 
-    <TextView
-        android:id="@+id/widget_episode_two"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:minHeight="38dp"
-        android:ellipsize="end"
-        android:gravity="center_vertical"
-        android:maxLines="2"
-        android:textColor="#FAFAFA"
-        android:textSize="14sp"
-        android:visibility="gone" />
+        <TextView
+            android:id="@+id/widget_episode_one"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:minHeight="40dp"
+            android:ellipsize="end"
+            android:gravity="center_vertical"
+            android:maxLines="2"
+            android:textColor="#FAFAFA"
+            android:textSize="14sp" />
 
-    <TextView
-        android:id="@+id/widget_episode_three"
+        <ImageButton
+            android:id="@+id/widget_watch_one"
+            android:layout_width="48dp"
+            android:layout_height="40dp"
+            android:background="@drawable/continue_widget_border"
+            android:contentDescription="@string/mark_watched"
+            android:src="@drawable/ic_widget_watched" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_row_two"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:minHeight="38dp"
-        android:ellipsize="end"
         android:gravity="center_vertical"
-        android:maxLines="2"
-        android:textColor="#FAFAFA"
-        android:textSize="14sp"
-        android:visibility="gone" />
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/widget_episode_two"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:minHeight="40dp"
+            android:ellipsize="end"
+            android:gravity="center_vertical"
+            android:maxLines="2"
+            android:textColor="#FAFAFA"
+            android:textSize="14sp" />
+
+        <ImageButton
+            android:id="@+id/widget_watch_two"
+            android:layout_width="48dp"
+            android:layout_height="40dp"
+            android:background="@drawable/continue_widget_border"
+            android:contentDescription="@string/mark_watched"
+            android:src="@drawable/ic_widget_watched" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_row_three"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/widget_episode_three"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:minHeight="40dp"
+            android:ellipsize="end"
+            android:gravity="center_vertical"
+            android:maxLines="2"
+            android:textColor="#FAFAFA"
+            android:textSize="14sp" />
+
+        <ImageButton
+            android:id="@+id/widget_watch_three"
+            android:layout_width="48dp"
+            android:layout_height="40dp"
+            android:background="@drawable/continue_widget_border"
+            android:contentDescription="@string/mark_watched"
+            android:src="@drawable/ic_widget_watched" />
+    </LinearLayout>
 </LinearLayout>

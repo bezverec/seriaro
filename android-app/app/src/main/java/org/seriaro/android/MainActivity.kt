@@ -38,6 +38,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -77,6 +78,8 @@ class MainActivity : ComponentActivity() {
     private val model by viewModels<TrackerViewModel>()
     private var episodeLink by mutableStateOf<EpisodeKey?>(null)
     private var openBackupSettings by mutableStateOf(false)
+    private var openWeeklyCalendar by mutableStateOf(false)
+    private var sharedSeriesText by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -85,6 +88,10 @@ class MainActivity : ComponentActivity() {
         }
         openBackupSettings = savedInstanceState?.getBoolean("backup_settings_pending")
             ?: (intent.action == PremiereWorker.OPEN_BACKUP_SETTINGS)
+        openWeeklyCalendar = savedInstanceState?.getBoolean("weekly_calendar_pending")
+            ?: (intent.action == PremiereWorker.OPEN_WEEKLY_CALENDAR)
+        sharedSeriesText = if (savedInstanceState == null) intent.readSharedSeriesText()
+        else savedInstanceState.getString("shared_series_text")
         enableEdgeToEdge()
         PremiereWorker.schedule(this)
         setContent {
@@ -115,6 +122,10 @@ class MainActivity : ComponentActivity() {
                         onLinkConsumed = { episodeLink = null },
                         openBackupSettings = openBackupSettings,
                         onBackupSettingsOpened = { openBackupSettings = false },
+                        openWeeklyCalendar = openWeeklyCalendar,
+                        onWeeklyCalendarOpened = { openWeeklyCalendar = false },
+                        sharedSeriesText = sharedSeriesText,
+                        onSharedSeriesDismissed = { sharedSeriesText = null },
                     )
                 }
             }
@@ -126,11 +137,15 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         episodeLink = intent.readEpisodeLink()
         openBackupSettings = intent.action == PremiereWorker.OPEN_BACKUP_SETTINGS
+        openWeeklyCalendar = intent.action == PremiereWorker.OPEN_WEEKLY_CALENDAR
+        sharedSeriesText = intent.readSharedSeriesText()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("episode_link_consumed", episodeLink == null)
         outState.putBoolean("backup_settings_pending", openBackupSettings)
+        outState.putBoolean("weekly_calendar_pending", openWeeklyCalendar)
+        outState.putString("shared_series_text", sharedSeriesText)
         super.onSaveInstanceState(outState)
     }
 
@@ -178,6 +193,10 @@ private fun TrackerScreen(
     onLinkConsumed: () -> Unit,
     openBackupSettings: Boolean,
     onBackupSettingsOpened: () -> Unit,
+    openWeeklyCalendar: Boolean,
+    onWeeklyCalendarOpened: () -> Unit,
+    sharedSeriesText: String?,
+    onSharedSeriesDismissed: () -> Unit,
 ) {
     var page by rememberSaveable { mutableStateOf(NavigationTab.FOLLOWING) }
     var pairingOrigin by rememberSaveable { mutableStateOf(NavigationTab.FOLLOWING) }
@@ -232,12 +251,24 @@ private fun TrackerScreen(
         }
     }
     val hasDashboard = state.dashboard != null
+    LaunchedEffect(openWeeklyCalendar, hasDashboard, state.busy) {
+        if (openWeeklyCalendar && hasDashboard && !state.busy) {
+            page = NavigationTab.CALENDAR
+            libraryPage = LibraryPage.FOLLOWING
+            closeDetail()
+            action = null
+            legacyId = null
+            pairingId = null
+            onWeeklyCalendarOpened()
+            model.setCalendarOptions(weekOnly = true, hidePaused = state.calendarHidePaused)
+        }
+    }
     LaunchedEffect(hasDashboard) {
         if (hasDashboard && !initialPageChosen) {
             initialPageChosen = true
             if (state.dashboard?.settings?.startOnToday == true &&
                 page == NavigationTab.FOLLOWING && libraryPage == LibraryPage.FOLLOWING &&
-                episodeLink == null && !openBackupSettings
+                episodeLink == null && !openBackupSettings && !openWeeklyCalendar
             ) {
                 libraryPage = LibraryPage.TODAY
             }
@@ -464,6 +495,30 @@ private fun TrackerScreen(
                 showDetail = true
                 model.follow(it)
             }
+            if (sharedSeriesText != null && dashboard != null) {
+                key(sharedSeriesText) {
+                    SharedSeriesDialog(
+                        text = sharedSeriesText,
+                        following = dashboard.following,
+                        planned = dashboard.planned,
+                        enabled = canAct,
+                        load = model::sharedSeries,
+                        onDismiss = onSharedSeriesDismissed,
+                        onOpen = { series ->
+                            onSharedSeriesDismissed()
+                            openSeries(series)
+                        },
+                        onFollow = { series ->
+                            onSharedSeriesDismissed()
+                            followSeries(series)
+                        },
+                        onPlan = { series ->
+                            onSharedSeriesDismissed()
+                            model.saveForLater(series)
+                        },
+                    )
+                }
+            }
             when {
                 dashboard == null -> Column(Modifier.padding(16.dp)) {
                     if (state.busy) Text(stringResource(R.string.loading))
@@ -522,7 +577,7 @@ private fun TrackerScreen(
                     today = dashboard.today,
                     continuation = dashboard.continueWatching,
                     timeBudget = state.timeBudget,
-                    timeChoices = state.timeChoices,
+                    viewingOptions = state.viewingOptions,
                     onTimeBudget = model::setTimeBudget,
                     spoilerFree = dashboard.settings.spoilerFree,
                     enabled = canAct,

@@ -303,4 +303,15 @@
     <plurals name="history_unknown_duration">
         <item quantity="other">%d bejpu\'ghach poH Sovlu\'be\'</item>
     </plurals>
+    <string name="viewing_plans">DaHjaj ram bejmeH nabmey</string>
+    <string name="viewing_single_episodes">lutHommey mob</string>
+    <string name="viewing_plan_total">Hoch · %1$d tup</string>
+    <string name="shared_series">lut tlhegh bonlu\'bogh</string>
+    <string name="open_shared_series">lut yIpoSmoH</string>
+    <string name="error_shared_series">naDev DapoSmoHmeH TVmaze lut Quv yIbon.</string>
+    <string name="weekly_premiere_digest">Hogh cha\'lu\'choHghach De\'</string>
+    <string name="weekly_premiere_digest_hint">wa\' QInDaq vebbogh Soch jaj cha\'lu\'choHghach yIlegh.</string>
+    <plurals name="weekly_premiere_count">
+        <item quantity="other">%d tugh cha\'lu\'choHbogh lutHom</item>
+    </plurals>
 </resources>

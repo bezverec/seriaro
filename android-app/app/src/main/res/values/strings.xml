@@ -318,4 +318,16 @@
         <item quantity="one">Duration unavailable for %d viewing</item>
         <item quantity="other">Duration unavailable for %d viewings</item>
     </plurals>
+    <string name="viewing_plans">Plans for tonight</string>
+    <string name="viewing_single_episodes">Single episodes</string>
+    <string name="viewing_plan_total">Total · %1$d min</string>
+    <string name="shared_series">Shared TV show</string>
+    <string name="open_shared_series">Open show</string>
+    <string name="error_shared_series">Share a TVmaze show link to open it here.</string>
+    <string name="weekly_premiere_digest">Weekly premiere digest</string>
+    <string name="weekly_premiere_digest_hint">See the next seven days of premieres in one notification.</string>
+    <plurals name="weekly_premiere_count">
+        <item quantity="one">%d upcoming premiere</item>
+        <item quantity="other">%d upcoming premieres</item>
+    </plurals>
 </resources>

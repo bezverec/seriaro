@@ -21,7 +21,7 @@ use crate::{
     Settings, TodayOverview, ViewOptions, WatchHistoryEntry, WatchStatistics, WatchWeek,
     WatchedSeriesCount,
 };
-use crate::{LibraryMatch, SeriesStatus};
+use crate::{LibraryMatch, SeriesStatus, ViewingOptions, ViewingPlan};
 
 pub(crate) const MAX_BACKUP_BYTES: usize = 32 * 1024 * 1024;
 const SCHEMA_VERSION: u32 = 1;
@@ -183,7 +183,7 @@ impl Store {
             .collect();
         let today = TodayOverview {
             date: start.to_owned(),
-            premieres: read_premieres(&conn, start, start, false, true)?
+            premieres: read_premieres(&conn, start, start, PremiereSelection::Calendar, true)?
                 .into_iter()
                 .filter(|entry| !archived.contains(&entry.episode.series_id))
                 .collect(),
@@ -194,7 +194,7 @@ impl Store {
             saved_views: saved_views::read(&conn)?,
             settings: read_settings(&conn)?,
             following,
-            upcoming: read_premieres(&conn, start, end, false, hide_paused)?,
+            upcoming: read_premieres(&conn, start, end, PremiereSelection::Calendar, hide_paused)?,
             premiere_changes: planning::recent_changes(&conn, start, hide_paused, false)?,
             backup_status: backup_state::status(&conn, start)?,
             continue_watching: read_next_episodes(&conn, start, u32::MAX, None)?,
@@ -209,6 +209,13 @@ impl Store {
 
     pub(crate) fn episodes_within(&self, today: &str, minutes: u32) -> Result<Vec<NextEpisode>> {
         read_next_episodes(&*self.lock()?, today, u32::MAX, Some(minutes))
+    }
+
+    pub(crate) fn viewing_options(&self, today: &str, minutes: u32) -> Result<ViewingOptions> {
+        let conn = self.lock()?;
+        let choices = read_next_episodes(&conn, today, u32::MAX, Some(minutes))?;
+        let plans = read_viewing_plans(&conn, &choices, today, minutes)?;
+        Ok(ViewingOptions { choices, plans })
     }
 
     pub(crate) fn search_library(
@@ -810,7 +817,12 @@ impl Store {
         only_pending: bool,
     ) -> Result<Vec<Premiere>> {
         let conn = self.lock()?;
-        read_premieres(&conn, start, end, only_pending, false)
+        let selection = if only_pending {
+            PremiereSelection::DailyNotification
+        } else {
+            PremiereSelection::Calendar
+        };
+        read_premieres(&conn, start, end, selection, false)
     }
 
     pub(crate) fn premiere_by_key(&self, key: &EpisodeKey) -> Result<Premiere> {
@@ -839,7 +851,12 @@ impl Store {
         hide_paused: bool,
     ) -> Result<Vec<Premiere>> {
         let conn = self.lock()?;
-        read_premieres(&conn, start, end, false, hide_paused)
+        read_premieres(&conn, start, end, PremiereSelection::Calendar, hide_paused)
+    }
+
+    pub(crate) fn weekly_premieres(&self, start: &str, end: &str) -> Result<Vec<Premiere>> {
+        let conn = self.lock()?;
+        read_premieres(&conn, start, end, PremiereSelection::WeeklyDigest, true)
     }
 
     pub(crate) fn mark_notified(&self, key: &EpisodeKey, date: &str) -> Result<()> {
@@ -1469,6 +1486,58 @@ fn read_next_episodes(
     Ok(results)
 }
 
+fn read_viewing_plans(
+    conn: &Connection,
+    choices: &[NextEpisode],
+    today: &str,
+    minutes: u32,
+) -> Result<Vec<ViewingPlan>> {
+    let mut statement = conn.prepare(
+        "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date,
+                EXISTS(SELECT 1 FROM episode_deferrals d
+                    WHERE (d.series_id, d.season, d.number) = (e.series_id, e.season, e.number)
+                      AND d.until_date > ?4),
+                e.runtime_minutes
+         FROM episodes e
+         WHERE e.series_id = ?1 AND (e.season, e.number) > (?2, ?3)
+           AND NOT EXISTS(SELECT 1 FROM watched w
+               WHERE (w.series_id, w.season, w.number) = (e.series_id, e.season, e.number))
+         ORDER BY e.season, e.number",
+    )?;
+    let mut plans = Vec::new();
+    for choice in choices {
+        let first = &choice.episode;
+        let Some(mut total_minutes) = first.runtime_minutes else {
+            continue;
+        };
+        let mut episodes = vec![first.clone()];
+        let mut rows =
+            statement.query(params![first.series_id, first.season, first.number, today])?;
+        while let Some(row) = rows.next()? {
+            let episode = read_episode(row)?;
+            let Some(runtime) = episode.runtime_minutes else {
+                break;
+            };
+            if total_minutes + runtime > minutes
+                || episode.air_date.as_deref().is_none_or(|date| date >= today)
+                || row.get::<_, bool>(6)?
+            {
+                break;
+            }
+            total_minutes += runtime;
+            episodes.push(episode);
+        }
+        if episodes.len() > 1 {
+            plans.push(ViewingPlan {
+                series_name: choice.series_name.clone(),
+                episodes,
+                total_minutes,
+            });
+        }
+    }
+    Ok(plans)
+}
+
 fn write_paused(conn: &Connection, id: u32, paused: bool) -> Result<()> {
     let updated = conn.execute(
         "UPDATE following SET paused = ? WHERE id = ? AND archived = 0",
@@ -1522,11 +1591,18 @@ fn write_premiere_policy(conn: &Connection, id: u32, policy: PremierePolicy) -> 
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PremiereSelection {
+    Calendar,
+    DailyNotification,
+    WeeklyDigest,
+}
+
 fn read_premieres(
     conn: &Connection,
     start: &str,
     end: &str,
-    only_pending: bool,
+    selection: PremiereSelection,
     hide_paused: bool,
 ) -> Result<Vec<Premiere>> {
     let mut stmt = conn.prepare(&format!(
@@ -1535,22 +1611,34 @@ fn read_premieres(
          FROM episodes e JOIN following f ON f.id = e.series_id {WATCHED_JOIN}
          LEFT JOIN notified n ON n.series_id = e.series_id AND n.season = e.season
              AND n.number = e.number AND n.air_date = e.air_date
-         WHERE e.air_date BETWEEN ? AND ?
-           AND (NOT ? OR f.paused = 0)
-           AND (? = 0 OR (
-               w.series_id IS NULL AND n.series_id IS NULL
+         WHERE e.air_date BETWEEN ?1 AND ?2
+           AND (NOT ?3 OR f.paused = 0)
+           AND (NOT ?4 OR f.archived = 0)
+           AND (NOT ?5 OR n.series_id IS NULL)
+           AND (NOT ?6 OR (
+               w.series_id IS NULL
                AND (f.premiere_policy = 0 OR (f.premiere_policy = 1 AND e.season > 0 AND e.number = 1))
            ))
          ORDER BY e.air_date, f.name COLLATE NOCASE, e.series_id, e.season, e.number"
     ))?;
     let results = stmt
-        .query_map(params![start, end, hide_paused, only_pending], |row| {
-            Ok(Premiere {
-                episode: read_episode(row)?,
-                series_name: row.get(6)?,
-                watched: row.get(7)?,
-            })
-        })?
+        .query_map(
+            params![
+                start,
+                end,
+                hide_paused,
+                selection == PremiereSelection::WeeklyDigest,
+                selection == PremiereSelection::DailyNotification,
+                selection != PremiereSelection::Calendar,
+            ],
+            |row| {
+                Ok(Premiere {
+                    episode: read_episode(row)?,
+                    series_name: row.get(6)?,
+                    watched: row.get(7)?,
+                })
+            },
+        )?
         .collect::<rusqlite::Result<_>>()?;
     Ok(results)
 }
@@ -1770,6 +1858,55 @@ mod tests {
         let choices = store.episodes_within(TODAY, 45)?;
         assert_eq!(choices.len(), 1);
         assert_eq!(choices[0].episode.number, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn viewing_plans_keep_episode_order_and_stop_at_unavailable_episodes() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        let mut show = catalog(1);
+        show.episodes[0].air_date = Some("2026-11-18".into());
+        show.episodes[0].runtime_minutes = Some(42);
+        for (number, runtime_minutes) in [(2, Some(42)), (3, None), (4, Some(6))] {
+            show.episodes.push(Episode {
+                number,
+                runtime_minutes,
+                ..show.episodes[0].clone()
+            });
+        }
+        store.save_catalog(&show, TODAY, true)?;
+        assert!(store.viewing_options(TODAY, 83)?.plans.is_empty());
+        let plan = &store.viewing_options(TODAY, 90)?.plans[0];
+        assert_eq!(plan.total_minutes, 84);
+        assert_eq!(
+            plan.episodes.iter().map(|ep| ep.number).collect::<Vec<_>>(),
+            [1, 2]
+        );
+        store.set_deferral(&EpisodeKey { number: 2, ..KEY }, Some("2026-11-22"), TODAY)?;
+        assert!(store.viewing_options(TODAY, 90)?.plans.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn weekly_digest_respects_notification_policies_and_ignores_daily_delivery() -> Result<()> {
+        let tracker = crate::Tracker::open(":memory:".into())?;
+        let store = &tracker.store;
+        let mut show = catalog(1);
+        show.episodes[0].air_date = Some(TODAY.into());
+        for (number, date) in [(2, "2026-11-27"), (3, "2026-11-28")] {
+            show.episodes.push(Episode {
+                number,
+                air_date: Some(date.into()),
+                ..show.episodes[0].clone()
+            });
+        }
+        store.save_catalog(&show, TODAY, true)?;
+        store.mark_notified(&KEY, TODAY)?;
+        assert_eq!(tracker.weekly_premieres(TODAY.into())?.len(), 2);
+        store.set_premiere_policy(1, PremierePolicy::SeasonPremiere)?;
+        assert_eq!(tracker.weekly_premieres(TODAY.into())?.len(), 1);
+        store.set_paused(1, true)?;
+        assert!(tracker.weekly_premieres(TODAY.into())?.is_empty());
         Ok(())
     }
 

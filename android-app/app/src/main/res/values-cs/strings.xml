@@ -318,4 +318,18 @@
         <item quantity="many">Stopáž u %d zhlédnutí chybí</item>
         <item quantity="other">Stopáž u %d zhlédnutí chybí</item>
     </plurals>
+    <string name="viewing_plans">Plány na večer</string>
+    <string name="viewing_single_episodes">Jednotlivé díly</string>
+    <string name="viewing_plan_total">Celkem · %1$d min</string>
+    <string name="shared_series">Sdílený seriál</string>
+    <string name="open_shared_series">Otevřít seriál</string>
+    <string name="error_shared_series">Sdílej sem odkaz na seriál z TVmaze.</string>
+    <string name="weekly_premiere_digest">Týdenní přehled premiér</string>
+    <string name="weekly_premiere_digest_hint">Jedno oznámení shrne premiéry na příštích sedm dní.</string>
+    <plurals name="weekly_premiere_count">
+        <item quantity="one">%d nadcházející premiéra</item>
+        <item quantity="few">%d nadcházející premiéry</item>
+        <item quantity="many">%d nadcházejících premiér</item>
+        <item quantity="other">%d nadcházejících premiér</item>
+    </plurals>
 </resources>

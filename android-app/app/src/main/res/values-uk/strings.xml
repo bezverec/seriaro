@@ -318,4 +318,18 @@
         <item quantity="many">Тривалість невідома для %d переглядів</item>
         <item quantity="other">Тривалість невідома для %d перегляду</item>
     </plurals>
+    <string name="viewing_plans">Плани на вечір</string>
+    <string name="viewing_single_episodes">Окремі епізоди</string>
+    <string name="viewing_plan_total">Разом · %1$d хв</string>
+    <string name="shared_series">Поширений серіал</string>
+    <string name="open_shared_series">Відкрити серіал</string>
+    <string name="error_shared_series">Поділіться посиланням на серіал із TVmaze, щоб відкрити його тут.</string>
+    <string name="weekly_premiere_digest">Щотижневий огляд прем’єр</string>
+    <string name="weekly_premiere_digest_hint">Отримуйте одне сповіщення про прем’єри на наступні сім днів.</string>
+    <plurals name="weekly_premiere_count">
+        <item quantity="one">%d майбутня прем’єра</item>
+        <item quantity="few">%d майбутні прем’єри</item>
+        <item quantity="many">%d майбутніх прем’єр</item>
+        <item quantity="other">%d майбутньої прем’єри</item>
+    </plurals>
 </resources>

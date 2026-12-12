@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.os.Build
+import androidx.core.content.edit
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -23,6 +24,7 @@ import kotlinx.coroutines.withContext
 import org.seriaro.core.CoreException
 import org.seriaro.core.EpisodeKey
 import org.seriaro.core.Settings
+import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
 internal open class PremiereWorker(context: Context, parameters: WorkerParameters) :
@@ -55,6 +57,7 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
         synchronized(app.premiereNotificationLock) {
             postPremieres(app, today)
             postPremiereChanges(app, today)
+            postWeeklyPremiereDigest(app, today)
         }
         app.notificationWatchUpdates.tryEmit(Unit)
         ContinueWatchingWidget.scheduleUpdate(app)
@@ -131,6 +134,50 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
         }
     }
 
+    private fun postWeeklyPremiereDigest(app: TrackerApplication, today: String) {
+        val tracker = app.tracker
+        val settings = tracker.settings()
+        if (!settings.weeklyPremiereDigest) return
+        val preferences = app.getSharedPreferences(WEEKLY_CHANNEL_ID, Context.MODE_PRIVATE)
+        val day = LocalDate.parse(today).toEpochDay()
+        if (day - preferences.getLong(LAST_DIGEST_KEY, day - 7) < 7) return
+
+        val context = app.localized(settings.language)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        if (!canPost(context, manager, WEEKLY_CHANNEL_ID, R.string.weekly_premiere_digest)) return
+        val premieres = tracker.weeklyPremieres(today)
+        if (premieres.isEmpty()) return
+
+        val count = context.resources.getQuantityString(R.plurals.weekly_premiere_count, premieres.size, premieres.size)
+        val style = Notification.InboxStyle().setSummaryText(count)
+        val locale = context.resources.configuration.locales[0]
+        for (premiere in premieres.take(5)) {
+            val episode = premiere.episode
+            val date = episode.airDate ?: continue
+            val code = context.getString(R.string.episode_code, episode.season.toInt(), episode.number.toInt())
+            val description = context.getString(R.string.notification_episode, premiere.seriesName, code)
+            style.addLine(context.getString(R.string.notification_episode, dateLabel(date, locale), description))
+        }
+        val openCalendar = PendingIntent.getActivity(
+            app,
+            0,
+            mainActivityIntent(app).setAction(OPEN_WEEKLY_CALENDAR),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notice = Notification.Builder(context, WEEKLY_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_premiere)
+            .setContentTitle(context.getString(R.string.weekly_premiere_digest))
+            .setContentText(count)
+            .setStyle(style)
+            .setContentIntent(openCalendar)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .build()
+        manager.notify(WEEKLY_CHANNEL_ID, 0, notice)
+        preferences.edit { putLong(LAST_DIGEST_KEY, day) }
+    }
+
     private fun postBackupReminder(app: TrackerApplication, today: String) {
         val tracker = app.tracker
         val settings = tracker.settings()
@@ -172,6 +219,9 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
         private const val CHANNEL_ID = "episode_premieres"
         private const val CHANGES_CHANNEL_ID = "premiere_date_changes"
         private const val BACKUP_CHANNEL_ID = "local_backup_reminder"
+        private const val WEEKLY_CHANNEL_ID = "weekly_premiere_digest"
+        private const val LAST_DIGEST_KEY = "last_digest_day"
+        const val OPEN_WEEKLY_CALENDAR = "org.seriaro.android.OPEN_WEEKLY_CALENDAR"
         const val OPEN_BACKUP_SETTINGS = "org.seriaro.android.OPEN_BACKUP_SETTINGS"
 
         fun schedule(context: Context) {
@@ -224,10 +274,12 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
             synchronized(app.premiereNotificationLock) {
                 if (!current.notificationsEnabled) clearPostedPremieres(app)
                 if (!current.premiereChangeNotifications) clearChannel(app, CHANGES_CHANNEL_ID)
+                if (!current.weeklyPremiereDigest) clearChannel(app, WEEKLY_CHANNEL_ID)
                 if (!current.backupReminders) clearBackupReminder(app)
             }
             if ((current.notificationsEnabled && previous?.notificationsEnabled != true) ||
                 (current.premiereChangeNotifications && previous?.premiereChangeNotifications != true) ||
+                (current.weeklyPremiereDigest && previous?.weeklyPremiereDigest != true) ||
                 (current.backupReminders && previous?.backupReminders != true)
             ) {
                 checkSoon(app)

@@ -141,6 +141,8 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "is_false")]
     pub premiere_change_notifications: bool,
     #[serde(default, skip_serializing_if = "is_false")]
+    pub weekly_premiere_digest: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
     pub backup_reminders: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub start_on_today: bool,
@@ -155,6 +157,7 @@ impl Default for Settings {
             notifications_enabled: notifications_enabled_by_default(),
             spoiler_free: false,
             premiere_change_notifications: false,
+            weekly_premiere_digest: false,
             backup_reminders: false,
             start_on_today: false,
         }
@@ -308,6 +311,19 @@ pub fn filter_following_catalog(
                     .is_none_or(|genre| entry.series.genres.contains(genre))
         })
         .collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ViewingPlan {
+    pub series_name: String,
+    pub episodes: Vec<Episode>,
+    pub total_minutes: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ViewingOptions {
+    pub choices: Vec<NextEpisode>,
+    pub plans: Vec<ViewingPlan>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -596,6 +612,11 @@ impl Tracker {
         self.catalog.search(query.trim())
     }
 
+    pub fn shared_series(&self, text: String) -> Result<Series> {
+        let id = tvmaze::shared_show_id(&text).ok_or(CoreError::InvalidItem)?;
+        self.catalog.show(id)
+    }
+
     pub fn follow(&self, id: u32, today: String) -> Result<()> {
         parse_date(&today)?;
         let catalog = self.catalog.catalog(id)?;
@@ -732,6 +753,14 @@ impl Tracker {
             return Err(CoreError::InvalidItem);
         }
         self.store.episodes_within(&today, minutes)
+    }
+
+    pub fn viewing_options(&self, today: String, minutes: u32) -> Result<ViewingOptions> {
+        parse_date(&today)?;
+        if !valid_runtime(minutes) {
+            return Err(CoreError::InvalidItem);
+        }
+        self.store.viewing_options(&today, minutes)
     }
 
     pub fn history_for_period(
@@ -993,6 +1022,13 @@ impl Tracker {
     pub fn check_todays_premieres(&self, today: String) -> Result<Vec<Premiere>> {
         parse_date(&today)?;
         self.store.premieres(&today, &today, true)
+    }
+
+    pub fn weekly_premieres(&self, today: String) -> Result<Vec<Premiere>> {
+        let end = parse_date(&today)?
+            .checked_add_days(Days::new(6))
+            .ok_or(CoreError::InvalidDate)?;
+        self.store.weekly_premieres(&today, &end.to_string())
     }
 
     pub fn pending_premiere_changes(&self, today: String) -> Result<Vec<PremiereChange>> {
