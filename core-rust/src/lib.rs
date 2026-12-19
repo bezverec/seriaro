@@ -5,6 +5,10 @@ mod http;
 mod labels;
 mod personal;
 mod planning;
+mod progress;
+mod wrapped;
+pub use progress::SeasonReturn;
+pub use wrapped::{RankedItem, YearReview};
 mod saved_views;
 mod store;
 mod tvmaze;
@@ -213,6 +217,8 @@ pub struct Episode {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, uniffi::Record)]
 pub struct EpisodeState {
     pub episode: Episode,
+    pub position_minutes: Option<u32>,
+    pub skipped: bool,
     pub watched: bool,
 }
 
@@ -220,6 +226,8 @@ pub struct EpisodeState {
 pub struct SeriesProgress {
     pub series: Series,
     pub watched_count: u32,
+    pub skipped_count: u32,
+    pub started: bool,
     pub episode_count: u32,
     pub archived: bool,
     pub paused: bool,
@@ -245,6 +253,8 @@ pub struct NextEpisode {
     pub series_name: String,
     pub episode: Episode,
     pub deferred_until: Option<String>,
+    pub remaining_minutes: Option<u32>,
+    pub position_minutes: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, uniffi::Enum)]
@@ -257,6 +267,7 @@ pub enum FollowingFilter {
     All,
     Paused,
     CaughtUp,
+    Skipped,
 }
 
 #[uniffi::export]
@@ -291,15 +302,17 @@ pub fn filter_following_catalog(
     entries
         .into_iter()
         .filter(|entry| {
-            let complete = entry.episode_count > 0 && entry.watched_count == entry.episode_count;
+            let complete = entry.episode_count > 0
+                && entry.watched_count + entry.skipped_count == entry.episode_count;
             let active = !entry.archived && !entry.paused;
             let matches_filter = match filter {
                 FollowingFilter::Active => active,
-                FollowingFilter::InProgress => active && entry.watched_count > 0 && !complete,
+                FollowingFilter::InProgress => active && entry.started && !complete,
                 FollowingFilter::Completed => active && complete,
                 FollowingFilter::Archived => entry.archived,
                 FollowingFilter::Paused => !entry.archived && entry.paused,
                 FollowingFilter::CaughtUp => active && entry.caught_up,
+                FollowingFilter::Skipped => entry.skipped_count > 0,
                 FollowingFilter::All => true,
             };
             matches_filter
@@ -329,6 +342,8 @@ pub struct ViewingOptions {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Premiere {
     pub series_name: String,
+    pub position_minutes: Option<u32>,
+    pub remaining_minutes: Option<u32>,
     pub episode: Episode,
     pub watched: bool,
 }
@@ -405,6 +420,7 @@ pub struct PersonalNote {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Dashboard {
     pub today: TodayOverview,
+    pub season_returns: Vec<SeasonReturn>,
     pub saved_views: Vec<SavedView>,
     pub settings: Settings,
     pub following: Vec<SeriesProgress>,
@@ -428,6 +444,7 @@ pub struct BulkWatchUndo {
     revision: Vec<u8>,
     marked: bool,
     episodes: Vec<(u32, u32, Option<String>)>,
+    progress: Vec<progress::Bookmark>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash, uniffi::Record)]
@@ -652,6 +669,27 @@ impl Tracker {
         self.store.episodes(id)
     }
 
+    pub fn set_episode_position(&self, key: EpisodeKey, minutes: u32) -> Result<()> {
+        self.store
+            .set_bookmark(&key, (minutes > 0).then_some(minutes))
+    }
+
+    pub fn set_skipped(&self, key: EpisodeKey, skipped: bool) -> Result<()> {
+        self.store.set_bookmark(&key, skipped.then_some(0))
+    }
+
+    pub fn year_review(&self, year: i32) -> Result<YearReview> {
+        self.store.year_review(year)
+    }
+
+    pub fn pending_season_returns(&self) -> Result<Vec<SeasonReturn>> {
+        self.store.pending_season_returns()
+    }
+
+    pub fn acknowledge_season_return(&self, id: u32, season: u32) -> Result<()> {
+        self.store.acknowledge_season_return(id, season)
+    }
+
     pub fn set_watched(&self, key: EpisodeKey, watched: bool) -> Result<()> {
         self.store.set_watched(&key, watched, None)
     }
@@ -850,6 +888,15 @@ impl Tracker {
     ) -> Result<()> {
         validate_watch_date(date.as_deref(), &today)?;
         self.store.update_watch_date(&key, date.as_deref())
+    }
+
+    pub fn watch_with_undo(
+        &self,
+        key: EpisodeKey,
+        today: String,
+    ) -> Result<Option<Arc<BulkWatchUndo>>> {
+        parse_date(&today)?;
+        Ok(self.store.watch_with_undo(&key, &today)?.map(Arc::new))
     }
 
     pub fn mark_episode_watched(&self, key: EpisodeKey) -> Result<bool> {

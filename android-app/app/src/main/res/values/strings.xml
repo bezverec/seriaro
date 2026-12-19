@@ -122,7 +122,7 @@
     <string name="unarchive">Return to active series</string>
     <string name="status_archived">Series archived. You can find it in the Archive filter.</string>
     <string name="status_unarchived">Series returned to the active list.</string>
-    <string name="error_archive_incomplete">Only fully watched series can be archived.</string>
+    <string name="error_archive_incomplete">Watch or skip every episode before archiving.</string>
     <string name="mark_all_watched">Mark all episodes as watched</string>
     <string name="confirm_mark_all_watched">Mark all loaded episodes as watched, including any upcoming episodes?</string>
     <string name="status_marked_all_watched">All loaded episodes marked as watched.</string>
@@ -330,4 +330,27 @@
         <item quantity="one">%d upcoming premiere</item>
         <item quantity="other">%d upcoming premieres</item>
     </plurals>
+    <string name="position_edit">Set position</string>
+    <string name="position_label">Minutes watched</string>
+    <string name="position_hint">0–%1$d min. Enter 0 to clear.</string>
+    <string name="position_only">Paused at %1$d min</string>
+    <string name="position_total">%1$d of %2$d min</string>
+    <string name="remaining_minutes">%1$d min left</string>
+    <string name="skip">Skip episode</string>
+    <string name="unskip">Undo skip</string>
+    <string name="skipped">Skipped</string>
+    <string name="skipped_total">Skipped · %1$d</string>
+    <string name="returning_shows">Returning from the archive</string>
+    <string name="season_return">New season · %1$d</string>
+    <string name="year_review">Year in review</string>
+    <string name="year_previous">Previous year</string>
+    <string name="year_next">Next year</string>
+    <string name="review_empty">No dated viewings this year.</string>
+    <string name="review_genres">Top genres</string>
+    <string name="review_streak">Longest streak · %1$s</string>
+    <string name="review_activity">Viewing activity</string>
+    <string name="review_export">Save as PNG</string>
+    <string name="review_total">Viewings · %1$d</string>
+    <string name="review_share">Share image</string>
+    <string name="review_share_confirm">The image includes your viewing activity, top shows and genres for %1$s. Choose an app to share it with?</string>
 </resources>

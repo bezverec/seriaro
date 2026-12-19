@@ -105,6 +105,8 @@ mod tests {
     #[test]
     fn calendar_escapes_text_and_folds_utf8_without_episode_titles() -> Result<()> {
         let entry = Premiere {
+            position_minutes: None,
+            remaining_minutes: None,
             series_name: format!("{};\n ,\\", "Ž".repeat(46)),
             episode: Episode {
                 series_id: 8,

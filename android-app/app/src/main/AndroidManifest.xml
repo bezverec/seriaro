@@ -16,6 +16,12 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.reviews" android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/review_paths" />
+        </provider>
         <receiver android:name=".MarkWatchedReceiver" android:exported="false" />
         <receiver android:name=".ContinueWatchingWidget" android:exported="false">
             <intent-filter>

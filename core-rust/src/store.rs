@@ -12,6 +12,7 @@ use crate::discovery;
 use crate::labels::{self, BackupLabel};
 use crate::personal::{self, Rewatch};
 use crate::planning::{self, DeferredEpisode};
+use crate::progress;
 use crate::saved_views::{self, BackupView};
 use crate::tvmaze::{catalog_url, clean_poster_url, is_tvmaze, CREDIT, ID_NAMESPACE};
 use crate::{
@@ -25,7 +26,7 @@ use crate::{LibraryMatch, SeriesStatus, ViewingOptions, ViewingPlan};
 
 pub(crate) const MAX_BACKUP_BYTES: usize = 32 * 1024 * 1024;
 const SCHEMA_VERSION: u32 = 1;
-const DB_VERSION: u32 = 10;
+const DB_VERSION: u32 = 11;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL);
@@ -91,6 +92,10 @@ struct Backup {
     rewatches: Vec<Rewatch>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     saved_views: Vec<BackupView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    bookmarks: Vec<progress::Bookmark>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    archive_seasons: Vec<(u32, u32)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -124,6 +129,27 @@ impl Store {
         self.0.lock().map_err(|_| CoreError::Database)
     }
 
+    pub(crate) fn set_bookmark(&self, key: &EpisodeKey, minutes: Option<u32>) -> Result<()> {
+        progress::set(&*self.lock()?, key, minutes)
+    }
+
+    pub(crate) fn year_review(&self, year: i32) -> Result<crate::YearReview> {
+        crate::wrapped::review(&*self.lock()?, year)
+    }
+
+    pub(crate) fn pending_season_returns(&self) -> Result<Vec<crate::SeasonReturn>> {
+        progress::returns(&*self.lock()?, true)
+    }
+
+    pub(crate) fn acknowledge_season_return(&self, id: u32, season: u32) -> Result<()> {
+        self.lock()?.execute(
+            "UPDATE archive_seasons SET notified_season = MAX(notified_season, ?2)
+             WHERE series_id = ?1 AND ?2 > last_season",
+            params![id, season],
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn settings(&self) -> Result<Settings> {
         read_settings(&*self.lock()?)
     }
@@ -151,11 +177,14 @@ impl Store {
                     f.premiere_policy, f.paused, f.pinned,
                     EXISTS(SELECT 1 FROM episodes e WHERE e.series_id = f.id AND e.air_date < ?1)
                     AND NOT EXISTS(
-                        SELECT 1 FROM episodes e LEFT JOIN watched USING (series_id, season, number)
-                        WHERE e.series_id = f.id AND e.air_date < ?1 AND watched.series_id IS NULL
+                        SELECT 1 FROM pending_episodes e WHERE e.series_id = f.id AND e.air_date < ?1
                     ),
                     (SELECT MIN(air_date) FROM episodes e WHERE e.series_id = f.id AND e.air_date >= ?1),
-                    f.catalog_status, f.genres
+                    f.catalog_status, f.genres,
+                    (SELECT COUNT(*) FROM bookmarks b JOIN episodes USING (series_id, season, number)
+                     WHERE b.series_id = f.id AND b.minutes = 0),
+                    EXISTS(SELECT 1 FROM bookmarks b JOIN episodes USING (series_id, season, number)
+                           WHERE b.series_id = f.id)
              FROM following f ORDER BY f.pinned DESC, f.name COLLATE NOCASE, f.id",
         )?;
         let mut label_ids = labels::read_assignments(&conn)?;
@@ -167,6 +196,8 @@ impl Store {
                     series,
                     archived: row.get(5)?,
                     watched_count: row.get(6)?,
+                    skipped_count: row.get(15)?,
+                    started: row.get::<_, u32>(6)? > 0 || row.get(16)?,
                     episode_count: row.get(7)?,
                     premiere_policy: read_premiere_policy(row, 8)?,
                     paused: row.get(9)?,
@@ -191,6 +222,7 @@ impl Store {
         };
         Ok(Dashboard {
             today,
+            season_returns: progress::returns(&conn, false)?,
             saved_views: saved_views::read(&conn)?,
             settings: read_settings(&conn)?,
             following,
@@ -547,6 +579,11 @@ impl Store {
              SELECT ?, season, number, until_date FROM episode_deferrals WHERE series_id = ?",
             ids,
         )?;
+        let mut bookmarks = progress::bookmarks(&tx, Some(legacy_id))?;
+        for entry in &mut bookmarks {
+            entry.key.series_id = catalog.series.id;
+        }
+        progress::restore(&tx, &bookmarks)?;
         personal::relink(&tx, legacy_id, catalog.series.id)?;
         tx.execute("DELETE FROM following WHERE id = ?", [legacy_id])?;
         tx.commit()?;
@@ -606,11 +643,30 @@ impl Store {
     ) -> Result<bool> {
         let changed = self.lock()?.execute(
             "INSERT OR IGNORE INTO watched(series_id, season, number, watched_on)
-             SELECT series_id, season, number, ?4 FROM episodes
+             SELECT series_id, season, number, ?4 FROM pending_episodes
              WHERE series_id = ?1 AND season = ?2 AND number = ?3",
             params![key.series_id, key.season, key.number, date],
         )?;
         Ok(changed > 0)
+    }
+
+    pub(crate) fn watch_with_undo(
+        &self,
+        key: &EpisodeKey,
+        date: &str,
+    ) -> Result<Option<BulkWatchUndo>> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let progress = progress::bookmarks(&tx, Some(key.series_id))?;
+        let changes = watch_changes(
+            &tx,
+            "INSERT OR IGNORE INTO watched(series_id, season, number, watched_on)
+             SELECT series_id, season, number, ?4 FROM pending_episodes
+             WHERE series_id = ?1 AND season = ?2 AND number = ?3
+             RETURNING season, number, watched_on",
+            params![key.series_id, key.season, key.number, date],
+        )?;
+        finish_bulk_watch(tx, key.series_id, true, changes, progress)
     }
 
     pub(crate) fn mark_watched_through(&self, key: &EpisodeKey, date: Option<&str>) -> Result<()> {
@@ -633,6 +689,7 @@ impl Store {
         if !exists {
             return Err(CoreError::InvalidItem);
         }
+        let progress = progress::bookmarks(&tx, Some(key.series_id))?;
         let changes = watch_changes(
             &tx,
             "INSERT OR IGNORE INTO watched(series_id, season, number, watched_on)
@@ -642,7 +699,7 @@ impl Store {
              RETURNING season, number, watched_on",
             params![key.series_id, key.season, key.number, date],
         )?;
-        finish_bulk_watch(tx, key.series_id, true, changes)
+        finish_bulk_watch(tx, key.series_id, true, changes, progress)
     }
 
     pub(crate) fn set_premiere_policy(&self, id: u32, policy: PremierePolicy) -> Result<()> {
@@ -671,6 +728,7 @@ impl Store {
     ) -> Result<Option<BulkWatchUndo>> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let progress = progress::bookmarks(&tx, Some(id))?;
         let changes = if watched {
             watch_changes(
                 &tx,
@@ -688,7 +746,7 @@ impl Store {
                 params![id, season],
             )?
         };
-        finish_bulk_watch(tx, id, watched, changes)
+        finish_bulk_watch(tx, id, watched, changes, progress)
     }
 
     pub(crate) fn undo_bulk_watch(&self, undo: &BulkWatchUndo) -> Result<()> {
@@ -720,6 +778,7 @@ impl Store {
                 }
             }
         }
+        progress::restore(&tx, &undo.progress)?;
         tx.commit()?;
         Ok(())
     }
@@ -837,6 +896,8 @@ impl Store {
                         episode: read_episode(row)?,
                         series_name: row.get(6)?,
                         watched: false,
+                        position_minutes: None,
+                        remaining_minutes: None,
                     })
                 },
             )
@@ -991,6 +1052,8 @@ impl Store {
             notes: personal::notes(&conn, None)?,
             rewatches: personal::rewatches(&conn)?,
             saved_views: saved_views::export(&conn)?,
+            bookmarks: progress::bookmarks(&conn, None)?,
+            archive_seasons: progress::archive_seasons(&conn)?,
         };
         let bytes = serde_json::to_vec_pretty(&backup).map_err(|_| CoreError::InvalidBackup)?;
         if bytes.len() > MAX_BACKUP_BYTES {
@@ -1049,6 +1112,7 @@ impl Store {
             .collect();
         let paused_series: HashSet<_> = backup.paused_series.into_iter().collect();
         let pinned_series: HashSet<_> = backup.pinned_series.into_iter().collect();
+        let baselines: HashMap<_, _> = backup.archive_seasons.into_iter().collect();
         for catalog in backup.following {
             let id = catalog.series.id;
             let policy = preferences.get(&id);
@@ -1065,6 +1129,19 @@ impl Store {
                 merge_catalog(&tx, &catalog)?;
             } else {
                 replace_catalog(&tx, &catalog, None)?;
+            }
+            if catalog.archived {
+                let latest = catalog
+                    .episodes
+                    .iter()
+                    .map(|ep| ep.season)
+                    .max()
+                    .unwrap_or(0);
+                tx.execute(
+                    "INSERT OR IGNORE INTO archive_seasons(series_id, last_season)
+                     SELECT id, ?2 FROM following WHERE id = ?1 AND archived",
+                    params![id, baselines.get(&id).copied().unwrap_or(latest)],
+                )?;
             }
             if let Some(&policy) = policy.filter(|_| !keep_local) {
                 write_premiere_policy(&tx, id, policy)?;
@@ -1089,6 +1166,7 @@ impl Store {
                 params![key.series_id, key.season, key.number, dates.get(&key)],
             )?;
         }
+        progress::restore(&tx, &backup.bookmarks)?;
         labels::restore(&tx, backup.labels)?;
         saved_views::restore(&tx, backup.saved_views)?;
         personal::restore(&tx, backup.notes, backup.rewatches)?;
@@ -1120,6 +1198,7 @@ fn finish_bulk_watch(
     series_id: u32,
     marked: bool,
     episodes: WatchChanges,
+    progress: Vec<progress::Bookmark>,
 ) -> Result<Option<BulkWatchUndo>> {
     let undo = if episodes.is_empty() {
         None
@@ -1132,6 +1211,7 @@ fn finish_bulk_watch(
         Some(BulkWatchUndo {
             series_id,
             revision,
+            progress,
             marked,
             episodes,
         })
@@ -1206,7 +1286,7 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     match version {
         DB_VERSION => return Ok(()),
         0 => tx.execute_batch(SCHEMA_V1)?,
-        1..=9 => {}
+        1..=10 => {}
         _ => return Err(CoreError::DatabaseVersion),
     }
     if version < 2 {
@@ -1275,13 +1355,16 @@ fn migrate(conn: &mut Connection) -> Result<()> {
         saved_views::migrate(&tx)?;
         backup_state::migrate_personal_data(&tx)?;
     }
-    tx.execute_batch(
-        "ALTER TABLE following ADD COLUMN catalog_status INTEGER NOT NULL DEFAULT 0;
-         ALTER TABLE following ADD COLUMN genres TEXT NOT NULL DEFAULT '[]';
-         ALTER TABLE planned_series ADD COLUMN catalog_status INTEGER NOT NULL DEFAULT 0;
-         ALTER TABLE planned_series ADD COLUMN genres TEXT NOT NULL DEFAULT '[]';
-         ALTER TABLE episodes ADD COLUMN runtime_minutes INTEGER CHECK (runtime_minutes BETWEEN 1 AND 1440);",
-    )?;
+    if version < 10 {
+        tx.execute_batch(
+            "ALTER TABLE following ADD COLUMN catalog_status INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE following ADD COLUMN genres TEXT NOT NULL DEFAULT '[]';
+             ALTER TABLE planned_series ADD COLUMN catalog_status INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE planned_series ADD COLUMN genres TEXT NOT NULL DEFAULT '[]';
+             ALTER TABLE episodes ADD COLUMN runtime_minutes INTEGER CHECK (runtime_minutes BETWEEN 1 AND 1440);",
+        )?;
+    }
+    progress::migrate(&tx)?;
     tx.pragma_update(None, "user_version", DB_VERSION)?;
     tx.commit()?;
     Ok(())
@@ -1388,14 +1471,16 @@ const WATCHED_JOIN: &str = "LEFT JOIN watched w USING (series_id, season, number
 fn read_episodes(conn: &Connection, id: u32) -> Result<Vec<EpisodeState>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, w.series_id IS NOT NULL,
-                e.runtime_minutes
-         FROM episodes e {WATCHED_JOIN} WHERE e.series_id = ? ORDER BY e.season, e.number"
+                e.runtime_minutes, b.minutes
+         FROM episodes e {WATCHED_JOIN} LEFT JOIN bookmarks b USING(series_id, season, number) WHERE e.series_id = ? ORDER BY e.season, e.number"
     ))?;
     let results = stmt
         .query_map([id], |row| {
             Ok(EpisodeState {
                 episode: read_episode(row)?,
                 watched: row.get(6)?,
+                skipped: row.get::<_, Option<u32>>(8)? == Some(0),
+                position_minutes: row.get::<_, Option<u32>>(8)?.filter(|m| *m > 0),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -1420,11 +1505,11 @@ fn read_queue(
     let direction = if newest_first { "DESC" } else { "ASC" };
     let mut stmt = conn.prepare(&format!(
         "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, f.name,
-                CASE WHEN ?4 = 1 THEN d.until_date END, e.runtime_minutes
-         FROM episodes e JOIN following f ON f.id = e.series_id {WATCHED_JOIN}
+                CASE WHEN ?4 = 1 THEN d.until_date END, e.runtime_minutes, e.position_minutes, e.remaining_minutes
+         FROM pending_episodes e JOIN following f ON f.id = e.series_id
          LEFT JOIN episode_deferrals d ON (d.series_id, d.season, d.number) =
               (e.series_id, e.season, e.number)
-         WHERE e.air_date < ?1 AND f.archived = 0 AND f.paused = 0 AND w.series_id IS NULL
+         WHERE e.air_date < ?1 AND f.archived = 0 AND f.paused = 0
            AND (NOT ?2 OR f.pinned = 1)
            AND (?3 IS NULL OR EXISTS(
                SELECT 1 FROM series_labels sl WHERE sl.series_id = f.id AND sl.label_id = ?3
@@ -1439,6 +1524,8 @@ fn read_queue(
                 episode: read_episode(row)?,
                 series_name: row.get(6)?,
                 deferred_until: row.get(7)?,
+                position_minutes: row.get("position_minutes")?,
+                remaining_minutes: row.get("remaining_minutes")?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -1452,21 +1539,21 @@ fn read_next_episodes(
     time_budget: Option<u32>,
 ) -> Result<Vec<NextEpisode>> {
     let mut stmt = conn.prepare(
-        "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, f.name, e.runtime_minutes
+        "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, f.name,
+                e.runtime_minutes, e.position_minutes, e.remaining_minutes
          FROM following f
-         JOIN episodes e ON e.rowid = (
-             SELECT candidate.rowid FROM episodes candidate
-             WHERE candidate.series_id = f.id AND candidate.season > 0 AND candidate.air_date < ?1
-               AND NOT EXISTS (
-                   SELECT 1 FROM watched w WHERE w.series_id = candidate.series_id
-                       AND w.season = candidate.season AND w.number = candidate.number
-               )
+         JOIN pending_episodes e ON e.series_id = f.id AND (e.season, e.number) = (
+             SELECT candidate.season, candidate.number FROM pending_episodes candidate
+             WHERE candidate.series_id = f.id AND candidate.season > 0
+               AND (candidate.air_date < ?1 OR (candidate.air_date = ?1 AND candidate.position_minutes > 0))
              ORDER BY candidate.season, candidate.number LIMIT 1
          )
          WHERE f.archived = 0 AND f.paused = 0
-         AND ((?3 IS NOT NULL AND e.runtime_minutes <= ?3) OR (?3 IS NULL AND EXISTS (
-             SELECT 1 FROM watched w JOIN episodes known USING (series_id, season, number)
-             WHERE w.series_id = f.id AND w.season > 0
+         AND ((?3 IS NOT NULL AND e.remaining_minutes <= ?3) OR (?3 IS NULL AND (
+             EXISTS (SELECT 1 FROM watched w JOIN episodes known USING (series_id, season, number)
+                     WHERE w.series_id = f.id AND w.season > 0)
+             OR EXISTS (SELECT 1 FROM bookmarks b JOIN episodes known USING (series_id, season, number)
+                        WHERE b.series_id = f.id AND b.season > 0)
          )))
          AND NOT EXISTS (
              SELECT 1 FROM episode_deferrals d WHERE (d.series_id, d.season, d.number) =
@@ -1480,6 +1567,8 @@ fn read_next_episodes(
                 episode: read_episode(row)?,
                 series_name: row.get(6)?,
                 deferred_until: None,
+                position_minutes: row.get("position_minutes")?,
+                remaining_minutes: row.get("remaining_minutes")?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -1497,17 +1586,16 @@ fn read_viewing_plans(
                 EXISTS(SELECT 1 FROM episode_deferrals d
                     WHERE (d.series_id, d.season, d.number) = (e.series_id, e.season, e.number)
                       AND d.until_date > ?4),
-                e.runtime_minutes
-         FROM episodes e
+                e.runtime_minutes, e.remaining_minutes,
+                COALESCE(e.air_date < ?4 OR (e.air_date = ?4 AND e.position_minutes > 0), 0) AS available
+         FROM pending_episodes e
          WHERE e.series_id = ?1 AND (e.season, e.number) > (?2, ?3)
-           AND NOT EXISTS(SELECT 1 FROM watched w
-               WHERE (w.series_id, w.season, w.number) = (e.series_id, e.season, e.number))
          ORDER BY e.season, e.number",
     )?;
     let mut plans = Vec::new();
     for choice in choices {
         let first = &choice.episode;
-        let Some(mut total_minutes) = first.runtime_minutes else {
+        let Some(mut total_minutes) = choice.remaining_minutes else {
             continue;
         };
         let mut episodes = vec![first.clone()];
@@ -1515,11 +1603,11 @@ fn read_viewing_plans(
             statement.query(params![first.series_id, first.season, first.number, today])?;
         while let Some(row) = rows.next()? {
             let episode = read_episode(row)?;
-            let Some(runtime) = episode.runtime_minutes else {
+            let Some(runtime) = row.get::<_, Option<u32>>("remaining_minutes")? else {
                 break;
             };
             if total_minutes + runtime > minutes
-                || episode.air_date.as_deref().is_none_or(|date| date >= today)
+                || !row.get::<_, bool>("available")?
                 || row.get::<_, bool>(6)?
             {
                 break;
@@ -1555,8 +1643,7 @@ fn write_archived(conn: &Connection, id: u32, archived: bool) -> Result<()> {
          AND (?1 = 0 OR archived = 1 OR (
             EXISTS(SELECT 1 FROM episodes WHERE series_id = ?2)
             AND NOT EXISTS(
-                SELECT 1 FROM episodes e LEFT JOIN watched w USING (series_id, season, number)
-                WHERE e.series_id = ?2 AND w.series_id IS NULL
+                SELECT 1 FROM pending_episodes e WHERE e.series_id = ?2
             )
          ))",
         params![archived, id],
@@ -1607,11 +1694,13 @@ fn read_premieres(
 ) -> Result<Vec<Premiere>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, f.name,
-                w.series_id IS NOT NULL, e.runtime_minutes
+                w.series_id IS NOT NULL, e.runtime_minutes, b.minutes, MAX(1, e.runtime_minutes - b.minutes)
          FROM episodes e JOIN following f ON f.id = e.series_id {WATCHED_JOIN}
+         LEFT JOIN bookmarks b ON (b.series_id, b.season, b.number) = (e.series_id, e.season, e.number)
          LEFT JOIN notified n ON n.series_id = e.series_id AND n.season = e.season
              AND n.number = e.number AND n.air_date = e.air_date
          WHERE e.air_date BETWEEN ?1 AND ?2
+           AND (b.minutes IS NULL OR b.minutes > 0)
            AND (NOT ?3 OR f.paused = 0)
            AND (NOT ?4 OR f.archived = 0)
            AND (NOT ?5 OR n.series_id IS NULL)
@@ -1627,7 +1716,7 @@ fn read_premieres(
                 start,
                 end,
                 hide_paused,
-                selection == PremiereSelection::WeeklyDigest,
+                selection != PremiereSelection::Calendar,
                 selection == PremiereSelection::DailyNotification,
                 selection != PremiereSelection::Calendar,
             ],
@@ -1636,6 +1725,8 @@ fn read_premieres(
                     episode: read_episode(row)?,
                     series_name: row.get(6)?,
                     watched: row.get(7)?,
+                    position_minutes: row.get(9)?,
+                    remaining_minutes: row.get(10)?,
                 })
             },
         )?
@@ -1779,6 +1870,21 @@ fn decode_backup(data: &[u8]) -> Result<Backup> {
     saved_views::validate(&backup.saved_views, &backup.labels)?;
     personal::validate(&backup.notes, &backup.rewatches, &seen)?;
     let watched: HashSet<_> = backup.watched.iter().collect();
+    let mut marked = HashSet::new();
+    let mut archived = HashSet::new();
+    if backup.bookmarks.iter().any(|entry| {
+        entry.key.number == 0
+            || entry.minutes >= 1440
+            || !seen.contains(&entry.key.series_id)
+            || watched.contains(&entry.key)
+            || !marked.insert(&entry.key)
+    }) || backup
+        .archive_seasons
+        .iter()
+        .any(|(id, _)| !seen.contains(id) || eligible_ids.contains(id) || !archived.insert(id))
+    {
+        return Err(CoreError::InvalidBackup);
+    }
     let mut dated = HashSet::new();
     if backup.watched_dates.iter().any(|entry| {
         parse_date(&entry.date).is_err()
@@ -1825,6 +1931,166 @@ mod tests {
             }],
             archived: false,
         }
+    }
+
+    #[test]
+    fn positions_skips_planning_and_undo_survive_refresh_and_restore() -> Result<()> {
+        let tracker = crate::Tracker::open(":memory:".into())?;
+        let store = &tracker.store;
+        let mut show = catalog(1);
+        show.episodes[0].air_date = Some("2026-11-18".into());
+        show.episodes[0].runtime_minutes = Some(45);
+        for number in 2..=3 {
+            show.episodes.push(Episode {
+                number,
+                ..show.episodes[0].clone()
+            });
+        }
+        let second = EpisodeKey { number: 2, ..KEY };
+        store.save_catalog(&show, TODAY, true)?;
+        assert!(tracker.set_episode_position(KEY, 45).is_err());
+        tracker.set_episode_position(KEY, 23)?;
+        tracker.set_skipped(second.clone(), true)?;
+        store.save_catalog(&show, TODAY, false)?;
+        assert!(store.episodes_within(TODAY, 21)?.is_empty());
+        assert_eq!(
+            store.continue_watching(TODAY, 1)?[0].remaining_minutes,
+            Some(22)
+        );
+        let options = store.viewing_options(TODAY, 67)?;
+        assert_eq!(options.plans[0].total_minutes, 67);
+        assert_eq!(options.plans[0].episodes[1].number, 3);
+        assert_eq!(store.new_episodes(TODAY, true)?.len(), 2);
+        assert_eq!(store.year_review(2026)?.total, 0);
+        let backup = store.export_backup()?;
+        store.import_backup(&backup, false)?;
+        let undo = store
+            .change_watched(1, None, true, Some(TODAY))?
+            .ok_or(CoreError::InvalidItem)?;
+        assert!(store
+            .episodes(1)?
+            .iter()
+            .all(|e| e.watched && !e.skipped && e.position_minutes.is_none()));
+        store.undo_bulk_watch(&undo)?;
+        assert_eq!(store.export_backup()?, backup);
+        tracker.set_skipped(second, false)?;
+        tracker.set_episode_position(KEY, 0)?;
+        assert!(store.continue_watching(TODAY, 1)?.is_empty());
+        store.set_watched(&KEY, true, Some(TODAY))?;
+        store.import_backup(&backup, true)?;
+        assert_eq!(store.continue_watching(TODAY, 1)?[0].episode.number, 3);
+        assert_eq!(store.episodes(1)?[0].position_minutes, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_started_premiere_can_be_finished_today_and_undo_restores_its_position() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        let mut show = catalog(1);
+        show.episodes[0].runtime_minutes = Some(45);
+        store.save_catalog(&show, TODAY, true)?;
+        assert!(store.episodes_within(TODAY, 45)?.is_empty());
+        store.set_bookmark(&KEY, Some(23))?;
+        let dashboard = store.dashboard(TODAY, TODAY)?;
+        assert_eq!(dashboard.today.premieres[0].remaining_minutes, Some(22));
+        assert_eq!(store.episodes_within(TODAY, 22)?.len(), 1);
+        let undo = store
+            .watch_with_undo(&KEY, TODAY)?
+            .ok_or(CoreError::InvalidItem)?;
+        assert_eq!(store.year_review(2026)?.minutes, 45);
+        store.undo_bulk_watch(&undo)?;
+        assert_eq!(store.episodes(1)?[0].position_minutes, Some(23));
+        Ok(())
+    }
+
+    #[test]
+    fn skipped_specials_are_complete_but_never_count_as_watched() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        let mut show = catalog(1);
+        show.episodes.push(Episode {
+            season: 0,
+            ..show.episodes[0].clone()
+        });
+        store.save_catalog(&show, TODAY, true)?;
+        store.set_bookmark(&EpisodeKey { season: 0, ..KEY }, Some(0))?;
+        store.set_watched(&KEY, true, Some(TODAY))?;
+        assert!(store.premieres(TODAY, TODAY, true)?.is_empty());
+        store.set_archived(1, true)?;
+        let entry = &store.dashboard(TODAY, TODAY)?.following[0];
+        assert_eq!((entry.skipped_count, entry.watched_count), (1, 1));
+        assert_eq!(store.year_review(2026)?.unknown, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn archived_return_is_announced_once_per_new_season_and_respects_mute() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        let mut show = catalog(1);
+        store.save_catalog(&show, TODAY, true)?;
+        store.set_watched(&KEY, true, None)?;
+        store.set_archived(1, true)?;
+        assert!(store.pending_season_returns()?.is_empty());
+        show.episodes.push(Episode {
+            season: 2,
+            air_date: None,
+            ..show.episodes[0].clone()
+        });
+        store.save_catalog(&show, TODAY, false)?;
+        store.import_backup(&store.export_backup()?, false)?;
+        store.set_premiere_policy(1, PremierePolicy::Muted)?;
+        assert!(store.pending_season_returns()?.is_empty());
+        assert_eq!(store.dashboard(TODAY, TODAY)?.season_returns.len(), 1);
+        store.set_premiere_policy(1, PremierePolicy::SeasonPremiere)?;
+        assert_eq!(store.pending_season_returns()?[0].key.season, 2);
+        store.acknowledge_season_return(1, 2)?;
+        store.save_catalog(&show, TODAY, false)?;
+        assert!(store.pending_season_returns()?.is_empty());
+        show.episodes.push(Episode {
+            season: 3,
+            ..show.episodes[0].clone()
+        });
+        store.save_catalog(&show, TODAY, false)?;
+        assert_eq!(store.pending_season_returns()?[0].key.season, 3);
+        assert!(store.premieres(TODAY, TODAY, true)?.is_empty());
+        store.set_archived(1, false)?;
+        assert!(store.dashboard(TODAY, TODAY)?.season_returns.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn year_review_counts_leap_day_rewatches_and_only_dated_viewings() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        let mut show = catalog(1);
+        show.series.genres = vec!["Drama".into(), "Fantasy".into()];
+        show.episodes[0].runtime_minutes = Some(42);
+        store.save_catalog(&show, TODAY, true)?;
+        store.set_watched(&KEY, true, Some("2024-02-28"))?;
+        for day in ["2024-02-29", "2024-02-29", "2024-03-01", "2025-01-01"] {
+            store.record_rewatch(&KEY, day)?;
+        }
+        store.save_catalog(&catalog(2), TODAY, true)?;
+        store.set_watched(
+            &EpisodeKey {
+                series_id: 2,
+                ..KEY
+            },
+            true,
+            None,
+        )?;
+        let review = store.year_review(2024)?;
+        assert_eq!(review.daily_counts.len(), 366);
+        assert_eq!(review.daily_counts[59], 2);
+        assert_eq!(
+            (review.longest_streak, review.total, review.minutes),
+            (3, 4, 168)
+        );
+        assert_eq!(review.series[0].count, 4);
+        assert_eq!(review.genres[0].name, "Drama");
+        assert_eq!(review.genres[1].count, 4);
+        assert_eq!(store.year_review(2025)?.total, 1);
+        assert_eq!(store.year_review(2023)?.longest_streak, 0);
+        assert!(store.year_review(0).is_err());
+        Ok(())
     }
 
     #[test]

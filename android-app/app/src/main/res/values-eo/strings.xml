@@ -115,7 +115,7 @@
     <string name="unarchive">Reaktivigi la serion</string>
     <string name="status_archived">Serio arkivita. Vi trovos ĝin per la filtrilo Arkivo.</string>
     <string name="status_unarchived">Serio remetita en la aktivan liston.</string>
-    <string name="error_archive_incomplete">Nur tute spektitaj serioj povas esti arkivitaj.</string>
+    <string name="error_archive_incomplete">Spektu aŭ preterlasu ĉiujn epizodojn antaŭ arkivado.</string>
     <string name="mark_all_watched">Marki ĉiujn epizodojn kiel spektitajn</string>
     <string name="confirm_mark_all_watched">Ĉu marki ĉiujn ŝargitajn epizodojn kiel spektitajn, inkluzive de la venontaj?</string>
     <string name="status_marked_all_watched">Ĉiuj ŝargitaj epizodoj markitaj kiel spektitaj.</string>
@@ -320,4 +320,27 @@
         <item quantity="one">%d venonta premiero</item>
         <item quantity="other">%d venontaj premieroj</item>
     </plurals>
+    <string name="position_edit">Agordi pozicion</string>
+    <string name="position_label">Minutoj spektitaj</string>
+    <string name="position_hint">0–%1$d min. Tajpu 0 por forigi.</string>
+    <string name="position_only">Paŭzita je %1$d min</string>
+    <string name="position_total">%1$d el %2$d min</string>
+    <string name="remaining_minutes">Restas %1$d min</string>
+    <string name="skip">Preterlasi epizodon</string>
+    <string name="unskip">Malfari preterlason</string>
+    <string name="skipped">Preterlasitaj</string>
+    <string name="skipped_total">Preterlasitaj · %1$d</string>
+    <string name="returning_shows">Revenoj el la arkivo</string>
+    <string name="season_return">Sezono %1$d anoncita</string>
+    <string name="year_review">Jara resumo</string>
+    <string name="year_previous">Antaŭa jaro</string>
+    <string name="year_next">Sekva jaro</string>
+    <string name="review_empty">Neniu spektado kun dato ĉi-jare.</string>
+    <string name="review_genres">Plej spektitaj ĝenroj</string>
+    <string name="review_streak">Plej longa sinsekvo · %1$s</string>
+    <string name="review_activity">Spektado laŭ tagoj</string>
+    <string name="review_export">Konservi kiel PNG</string>
+    <string name="review_total">Spektoj · %1$d</string>
+    <string name="review_share">Kunhavigi bildon</string>
+    <string name="review_share_confirm">La bildo enhavas vian spektadon, plej spektitajn seriojn kaj ĝenrojn en %1$s. Ĉu elekti aplikaĵon por kunhavigi ĝin?</string>
 </resources>

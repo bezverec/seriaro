@@ -22,10 +22,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import org.seriaro.core.WatchStatistics
+import org.seriaro.core.YearReview
 
 @Composable
 internal fun WatchStatisticsPage(
     statistics: WatchStatistics?,
+    review: YearReview?,
+    onYear: (Int) -> Unit,
     enabled: Boolean,
     onBack: () -> Unit,
     onRetry: () -> Unit,
@@ -35,6 +38,7 @@ internal fun WatchStatisticsPage(
             ActionButton(R.string.back, onClick = onBack)
             SectionHeading(R.string.watch_statistics)
         }
+        if (review != null) item { YearReviewPanel(review, enabled, onYear) }
         if (statistics == null) {
             item {
                 if (enabled) ActionButton(R.string.retry, onClick = onRetry)

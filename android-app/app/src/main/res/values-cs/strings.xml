@@ -119,7 +119,7 @@
     <string name="unarchive">Vrátit mezi aktivní</string>
     <string name="status_archived">Seriál byl archivován. Najdete ho ve filtru Archiv.</string>
     <string name="status_unarchived">Seriál byl vrácen mezi aktivní.</string>
-    <string name="error_archive_incomplete">Archivovat lze jen kompletně zhlédnuté seriály.</string>
+    <string name="error_archive_incomplete">Před archivací všechny díly zhlédni nebo přeskoč.</string>
     <string name="mark_all_watched">Označit všechny epizody jako zhlédnuté</string>
     <string name="confirm_mark_all_watched">Označit všechny načtené epizody včetně případných nadcházejících jako zhlédnuté?</string>
     <string name="status_marked_all_watched">Všechny načtené epizody jsou označeny jako zhlédnuté.</string>
@@ -332,4 +332,27 @@
         <item quantity="many">%d nadcházejících premiér</item>
         <item quantity="other">%d nadcházejících premiér</item>
     </plurals>
+    <string name="position_edit">Nastavit pozici</string>
+    <string name="position_label">Zhlédnuté minuty</string>
+    <string name="position_hint">0–%1$d min. Nulou pozici smažeš.</string>
+    <string name="position_only">Pozastaveno v %1$d. minutě</string>
+    <string name="position_total">%1$d z %2$d min</string>
+    <string name="remaining_minutes">Zbývá %1$d min</string>
+    <string name="skip">Přeskočit díl</string>
+    <string name="unskip">Zrušit přeskočení</string>
+    <string name="skipped">Přeskočené</string>
+    <string name="skipped_total">Přeskočeno · %1$d</string>
+    <string name="returning_shows">Návraty z archivu</string>
+    <string name="season_return">Ohlášena %1$d. řada</string>
+    <string name="year_review">Roční přehled</string>
+    <string name="year_previous">Předchozí rok</string>
+    <string name="year_next">Další rok</string>
+    <string name="review_empty">V tomto roce nemáš žádná zhlédnutí se známým datem.</string>
+    <string name="review_genres">Nejsledovanější žánry</string>
+    <string name="review_streak">Nejdelší série v řadě · %1$s</string>
+    <string name="review_activity">Aktivita sledování</string>
+    <string name="review_export">Uložit jako PNG</string>
+    <string name="review_total">Zhlédnutí · %1$d</string>
+    <string name="review_share">Sdílet obrázek</string>
+    <string name="review_share_confirm">Obrázek obsahuje tvoji aktivitu, nejsledovanější seriály a žánry za rok %1$s. Vybrat aplikaci pro sdílení?</string>
 </resources>

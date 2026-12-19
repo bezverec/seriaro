@@ -195,6 +195,10 @@ pub(crate) fn recent_changes(
                c.notified = 0 AND f.archived = 0 AND f.paused = 0
                AND (f.premiere_policy = 0 OR (f.premiere_policy = 1 AND c.season > 0 AND c.number = 1))
                AND NOT EXISTS (
+                   SELECT 1 FROM bookmarks b WHERE b.minutes = 0 AND
+                       (b.series_id, b.season, b.number) = (c.series_id, c.season, c.number)
+               )
+               AND NOT EXISTS (
                    SELECT 1 FROM watched w WHERE (w.series_id, w.season, w.number) =
                        (c.series_id, c.season, c.number)
                )

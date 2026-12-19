@@ -41,6 +41,7 @@ import org.seriaro.core.ViewOptions
 import org.seriaro.core.WatchHistoryEntry
 import org.seriaro.core.WatchHistoryFilter
 import org.seriaro.core.WatchStatistics
+import org.seriaro.core.YearReview
 import org.seriaro.core.ViewingOptions
 import org.seriaro.core.accentUsesDarkText
 import org.seriaro.core.filterFollowingCatalog
@@ -55,19 +56,17 @@ internal data class CredentialsSummary(
 internal class UiMessage private constructor(
     @StringRes val text: Int,
     val autoDismiss: Boolean,
-    val undoWatched: EpisodeKey? = null,
     val bulkUndo: BulkWatchUndo? = null,
     val undoRewatch: String? = null,
 ) {
-    val canUndo get() = undoWatched != null || bulkUndo != null || undoRewatch != null
+    val canUndo get() = bulkUndo != null || undoRewatch != null
 
     companion object {
         fun status(
             @StringRes text: Int,
-            undoWatched: EpisodeKey? = null,
             bulkUndo: BulkWatchUndo? = null,
             undoRewatch: String? = null,
-        ) = UiMessage(text, true, undoWatched, bulkUndo, undoRewatch)
+        ) = UiMessage(text, true, bulkUndo, undoRewatch)
         fun error(@StringRes text: Int) = UiMessage(text, autoDismiss = false)
     }
 }
@@ -100,6 +99,7 @@ internal data class ScreenState(
     val calendarWeekOnly: Boolean = false,
     val calendarHidePaused: Boolean = false,
     val watchStatistics: WatchStatistics? = null,
+    val yearReview: YearReview? = null,
     val reviewedBackup: ReviewedBackup? = null,
     val watchHistory: List<WatchHistoryEntry>? = null,
     val historyFilter: WatchHistoryFilter = WatchHistoryFilter.THIS_WEEK,
@@ -194,8 +194,21 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
 
     fun markNextWatched(episode: Episode) = operation {
         val key = EpisodeKey(episode.seriesId, episode.season, episode.number)
-        val marked = app.tracker.markEpisodeWatchedOn(key, localDate())
-        snapshot().copy(message = if (marked) UiMessage.status(R.string.status_next_watched, key) else null)
+        val undo = app.tracker.watchWithUndo(key, localDate())
+        snapshot().copy(message = undo?.let { UiMessage.status(R.string.status_next_watched, bulkUndo = it) })
+    }
+
+    fun setPosition(key: EpisodeKey, minutes: UInt) = operation {
+        app.tracker.setEpisodePosition(key, minutes)
+        snapshot()
+    }
+
+    fun setSkipped(key: EpisodeKey, skipped: Boolean) = operation {
+        synchronized(app.premiereNotificationLock) {
+            app.tracker.setSkipped(key, skipped)
+            if (skipped) PremiereWorker.cancelForEpisode(app, key)
+        }
+        snapshot()
     }
 
     fun recordRewatch(episode: Episode) = operation {
@@ -233,7 +246,6 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
         if (state.value.message !== message || !message.canUndo) return
         operation {
             message.bulkUndo?.let(app.tracker::undoBulkWatch)
-            message.undoWatched?.let { app.tracker.setWatched(it, false) }
             message.undoRewatch?.let(app.tracker::removeRewatch)
             snapshot().copy(message = UiMessage.status(R.string.status_watch_undone))
         }
@@ -264,7 +276,10 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
     }
 
     fun setArchived(series: Series, archived: Boolean) = operation {
-        app.tracker.setArchived(series.id, archived)
+        synchronized(app.premiereNotificationLock) {
+            app.tracker.setArchived(series.id, archived)
+            if (!archived) PremiereWorker.cancelSeasonReturn(app, series.id)
+        }
         snapshot().copy(message = UiMessage.status(if (archived) R.string.status_archived else R.string.status_unarchived))
     }
 
@@ -348,7 +363,15 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
     }
 
     fun loadWatchStatistics() = operation {
-        copy(watchStatistics = app.tracker.watchStatistics(localDate()))
+        val today = localDate()
+        copy(
+            watchStatistics = app.tracker.watchStatistics(today),
+            yearReview = app.tracker.yearReview(yearReview?.year ?: today.take(4).toInt()),
+        )
+    }
+
+    fun loadYear(year: Int) = operation {
+        copy(yearReview = app.tracker.yearReview(year))
     }
 
     fun loadWatchHistory(filter: WatchHistoryFilter? = null) = operation {
@@ -586,6 +609,7 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
             editingNote = editingNote?.takeIf { it.seriesId == updatedDetail?.id },
             queueLabel = activeQueueLabel,
             watchStatistics = watchStatistics?.let { app.tracker.watchStatistics(today) },
+            yearReview = yearReview?.let { app.tracker.yearReview(it.year) },
             viewingOptions = timeBudget?.let { app.tracker.viewingOptions(today, it) },
         )
         val withHistory = if (watchHistory == null) refreshed else refreshed.readHistory(today)

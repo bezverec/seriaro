@@ -119,7 +119,7 @@
     <string name="unarchive">Повернути до активних</string>
     <string name="status_archived">Серіал архівовано. Його можна знайти через фільтр «Архів».</string>
     <string name="status_unarchived">Серіал повернуто до списку активних.</string>
-    <string name="error_archive_incomplete">Архівувати можна лише повністю переглянуті серіали.</string>
+    <string name="error_archive_incomplete">Перед архівуванням перегляньте або пропустіть усі епізоди.</string>
     <string name="mark_all_watched">Позначити всі епізоди як переглянуті</string>
     <string name="confirm_mark_all_watched">Позначити всі завантажені епізоди як переглянуті, зокрема й майбутні?</string>
     <string name="status_marked_all_watched">Усі завантажені епізоди позначено як переглянуті.</string>
@@ -332,4 +332,27 @@
         <item quantity="many">%d майбутніх прем’єр</item>
         <item quantity="other">%d майбутньої прем’єри</item>
     </plurals>
+    <string name="position_edit">Задати позицію</string>
+    <string name="position_label">Переглянуто хвилин</string>
+    <string name="position_hint">0–%1$d хв. Введіть 0, щоб скинути.</string>
+    <string name="position_only">Зупинено на %1$d хв</string>
+    <string name="position_total">%1$d з %2$d хв</string>
+    <string name="remaining_minutes">Залишилося %1$d хв</string>
+    <string name="skip">Пропустити епізод</string>
+    <string name="unskip">Скасувати пропуск</string>
+    <string name="skipped">Пропущені</string>
+    <string name="skipped_total">Пропущено · %1$d</string>
+    <string name="returning_shows">Повернення з архіву</string>
+    <string name="season_return">Оголошено сезон %1$d</string>
+    <string name="year_review">Підсумки року</string>
+    <string name="year_previous">Попередній рік</string>
+    <string name="year_next">Наступний рік</string>
+    <string name="review_empty">За цей рік немає переглядів із датою.</string>
+    <string name="review_genres">Найпопулярніші жанри</string>
+    <string name="review_streak">Найдовша серія · %1$s</string>
+    <string name="review_activity">Активність переглядів</string>
+    <string name="review_export">Зберегти як PNG</string>
+    <string name="review_total">Перегляди · %1$d</string>
+    <string name="review_share">Поділитися зображенням</string>
+    <string name="review_share_confirm">Зображення містить вашу активність, найпопулярніші серіали й жанри за %1$s рік. Вибрати застосунок для поширення?</string>
 </resources>

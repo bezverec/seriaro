@@ -116,6 +116,7 @@ internal fun NewEpisodesPage(
                     Text(episode.name.ifBlank { stringResource(R.string.untitled_episode) })
                 }
                 episode.airDate?.let { Subtle(dateLabel(it)) }
+                entry.positionMinutes?.let { PositionBar(it, episode.runtimeMinutes) }
                 entry.deferredUntil?.let { Subtle(stringResource(R.string.deferred_until, dateLabel(it))) }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ActionButton(R.string.mark_watched, enabled) { onWatch(episode) }

@@ -2,11 +2,20 @@
 
 Seriaro is an Android app for tracking TV shows and watched episodes. It gets show and premiere information from the public TVmaze catalog. Your watchlist, viewing history, and settings are stored on your device. The app is licensed under GPL-3.0-or-later.
 
+## What's new in 0.3.0
+
+- **Resume an episode.** Open an unwatched episode, choose **Set position**, and enter the number of minutes you watched. Enter 0 to clear the position. When TVmaze provides a runtime, **Today** and the home screen widget show the time left. A 45-minute episode paused at minute 23 fits a 22-minute evening plan.
+- **Skip an episode or a special.** Skipped episodes stay out of the queue, evening plans, and viewing statistics. They count toward finishing a series for archiving. Use **Skipped** in Following to find affected shows, then select **Skipped** in the season selector to see every skipped episode and undo a skip.
+- **Catch a returning show.** When TVmaze lists episodes for a new season of an archived show, **Today** offers a one-tap return to your active list. With premiere notifications enabled, unmuted shows can alert you once per new season, even before an air date is known.
+- **Look back on the year.** Open **Watch history → Watch statistics** to browse annual viewing time, the daily activity grid, longest streak, top series, and genres. Dated rewatches count. Missing runtimes are reported separately. **Save as PNG** writes the summary to a location you choose. **Share image** asks for confirmation before opening the Android app chooser. Only the image of the annual summary is shared.
+
 ## Screenshots
 
-| Watchlist | Search | Episode tracking |
+| Today | Episode tracking | Year in review |
 | --- | --- | --- |
-| <img src="https://github.com/bezverec/seriaro/releases/download/v0.2.6/seriaro-watchlist.png" width="240" alt="Watchlist with episode progress"> | <img src="https://github.com/bezverec/seriaro/releases/download/v0.2.6/seriaro-search.png" width="240" alt="Search results from TVmaze"> | <img src="https://github.com/bezverec/seriaro/releases/download/v0.2.6/seriaro-episodes.png" width="240" alt="Episode, season, and series watched controls"> |
+| <img src="https://github.com/bezverec/seriaro/releases/download/v0.3.0/seriaro-today.png" width="240" alt="A new season in the archive and 22 minutes left in a partially watched episode"> | <img src="https://github.com/bezverec/seriaro/releases/download/v0.3.0/seriaro-episodes.png" width="240" alt="Episode progress and a skipped episode with an undo action"> | <img src="https://github.com/bezverec/seriaro/releases/download/v0.3.0/seriaro-year.png" width="240" alt="Annual viewing calendar, longest streak, top series and genres"> |
+
+Screenshots use fictional shows and sample viewing history.
 
 ## Build
 
@@ -28,10 +37,13 @@ The debug APK is written to `android-app/app/build/outputs/apk/debug/app-debug.a
 - Open **Search** to find a TV show and add it to your watchlist. The public TVmaze API requires neither an account nor an API key. Show titles and descriptions come from the catalog. In Settings, you can switch the app language to Czech, English, Esperanto, Korean, Ukrainian, or Klingon. The Klingon interface uses Latin script and ISO date formatting.
 - After upgrading from version 0.1.0, open a previously saved show and select **Link to TVmaze**. Choose the matching show and confirm the transfer of your viewing history by season and episode number. You can still import older JSON v1 backups.
 - Catalog data comes from TVmaze under CC BY-SA 4.0. The app converts HTML descriptions to plain text. [TVmaze](https://www.tvmaze.com/) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
-- On a show's details screen, you can mark individual episodes, a selected season, or all loaded episodes as watched, including upcoming episodes. You can clear watched marks for an episode, a season, the specials, or the entire show. You can archive a completed show and restore it to your active watchlist at any time. Under **Following**, you can combine the status filter with a title search.
+- On a show's details screen, you can mark individual episodes, a selected season, or all loaded episodes as watched, including upcoming episodes. You can clear watched marks for an episode, a season, the specials, or the entire show. You can archive a show after watching or skipping each loaded episode and restore it to your active watchlist at any time. Under **Following**, you can combine the status filter with a title search.
+- Open **Today** for premieres, deferred episodes that are back in your queue, and shows you can continue. Choose **Time to watch** to plan a run of consecutive episodes. A missing runtime or a deferral stops the plan.
+- Pin, pause, or label shows, filter by genre or status, and save frequently used views. Search your library offline by title, episode code, or personal note. Spoiler-free mode hides unwatched episode titles and summaries. Share a TVmaze show link to Seriaro to preview it or save it for later.
+- Log rewatches, edit viewing dates, and export your history as CSV. Export individual premieres or the upcoming week from the calendar. Weekly digests and schedule change alerts are optional.
 - You can reorder the top bar buttons in **Settings**. The calendar displays dates from TVmaze, and WorkManager checks for premieres about every six hours as Android scheduling allows. You can turn local alerts on or off under **Settings → Premiere notifications**. Android notification permission is also required.
 - You can save and open JSON v1 backups through the Android file picker. For WebDAV, enter the full HTTPS URL of the backup file, such as `https://cloud.example/remote.php/dav/files/jan/series.json`, your username, and your password or app password. The server must present a trusted TLS certificate. The app encrypts your password using Android Keystore.
-- Merging adds missing shows and episodes, combines watched episodes, and preserves your local settings. Overwriting restores the contents and settings from the backup. The JSON includes a copy of the show data so you can read it offline after restoring.
+- Merging adds missing shows and episodes, combines watched episodes, and preserves your local settings. Overwriting restores the contents and settings from the backup. JSON v1 backups include offline catalog data, saved positions, skipped episodes, and the season each show had reached when archived. Older backups remain readable. When merging, watched marks take precedence over a skip or position, and existing local positions and skips take precedence over imported ones.
 
 ## F-Droid build status
 

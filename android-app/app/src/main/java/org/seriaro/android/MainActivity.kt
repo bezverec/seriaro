@@ -553,6 +553,8 @@ private fun TrackerScreen(
                         model.search(detail.name)
                     },
                     onWatch = model::watched,
+                    onPosition = model::setPosition,
+                    onSkip = model::setSkipped,
                     onRewatch = model::recordRewatch,
                     notes = state.notes,
                     onEditNote = { model.editNote(detail.id, it) },
@@ -575,6 +577,12 @@ private fun TrackerScreen(
                 )
                 page == NavigationTab.FOLLOWING && libraryPage == LibraryPage.TODAY -> TodayPage(
                     today = dashboard.today,
+                    returns = dashboard.seasonReturns,
+                    onRestore = { id ->
+                        dashboard.following.firstOrNull { it.series.id == id }?.let {
+                            model.setArchived(it.series, false)
+                        }
+                    },
                     continuation = dashboard.continueWatching,
                     timeBudget = state.timeBudget,
                     viewingOptions = state.viewingOptions,
@@ -628,6 +636,8 @@ private fun TrackerScreen(
                 )
                 page == NavigationTab.FOLLOWING && libraryPage == LibraryPage.WATCH_STATISTICS -> WatchStatisticsPage(
                     statistics = state.watchStatistics,
+                    review = state.yearReview,
+                    onYear = model::loadYear,
                     enabled = canAct,
                     onBack = { libraryPage = LibraryPage.WATCH_HISTORY },
                     onRetry = model::loadWatchStatistics,

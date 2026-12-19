@@ -113,7 +113,7 @@
     <string name="unarchive">lut mIr tetlhDaq yInobqa\'</string>
     <string name="status_archived">lut mIr taDaq pollu\'. ta polmeH DaqDaq Datu\'laH.</string>
     <string name="status_unarchived">lut mIr tetlhDaq nobqa\'lu\'.</string>
-    <string name="error_archive_incomplete">lut mIr lutHommey Hoch Dabejta\'DI\', taDaq DapollaH.</string>
+    <string name="error_archive_incomplete">lut Dapolpa\' Hoch lutHom yIbej pagh yIjuS.</string>
     <string name="mark_all_watched">lutHommey Hoch Dabejta\' \'e\' yIper</string>
     <string name="confirm_mark_all_watched">lutHommey Hoch Dabejta\' \'e\' Dapera\'? lutHommey muchlu\'be\'bogh je ngaS Qu\'vam.</string>
     <string name="status_marked_all_watched">bejlu\'ta\'bogh lutHommey Hoch perlu\'.</string>
@@ -314,4 +314,27 @@
     <plurals name="weekly_premiere_count">
         <item quantity="other">%d tugh cha\'lu\'choHbogh lutHom</item>
     </plurals>
+    <string name="position_edit">Daq yIcher</string>
+    <string name="position_label">tupmey bIbejpu\'</string>
+    <string name="position_hint">0–%1$d tup. Daq DapolHa\'meH 0 yIghItlh.</string>
+    <string name="position_only">%1$d tupDaq mev</string>
+    <string name="position_total">%1$d / %2$d tup</string>
+    <string name="remaining_minutes">ratlh %1$d tup</string>
+    <string name="skip">lutHom yIjuS</string>
+    <string name="unskip">lutHom yIcheghmoH</string>
+    <string name="skipped">lujuSlu\'pu\'</string>
+    <string name="skipped_total">lujuSlu\'pu\' · %1$d</string>
+    <string name="returning_shows">tameyvo\' cheghbogh lutmey</string>
+    <string name="season_return">poH %1$d maqlu\'pu\'</string>
+    <string name="year_review">DIS wanI\'mey</string>
+    <string name="year_previous">DIS vorgh</string>
+    <string name="year_next">DIS veb</string>
+    <string name="review_empty">DISvam bejmeH jajmey qonlu\'be\'.</string>
+    <string name="review_genres">lut Seghmey tIvlu\'bogh</string>
+    <string name="review_streak">jajmey tlha\'bogh jajmey · %1$s</string>
+    <string name="review_activity">bejmeH jajmey</string>
+    <string name="review_export">PNG yIpol</string>
+    <string name="review_total">bejlu\'pu\' · %1$d</string>
+    <string name="review_share">mIllogh yIbon</string>
+    <string name="review_share_confirm">DIS %1$s Daleghpu\'bogh lutmey, lut Seghmey je cha\' mIllogh. DabonmeH De\'wI\' mIw DawIv\'a\'?</string>
 </resources>

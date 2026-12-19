@@ -69,7 +69,12 @@ class ContinueWatchingWidgetWorker(context: Context, parameters: WorkerParameter
                             val title = episode.name.ifBlank { localized.getString(R.string.untitled_episode) }
                             localized.getString(R.string.continue_widget_episode, entry.seriesName, code, title)
                         }
-                        setTextViewText(row.title, label)
+                        val remaining = entry.remainingMinutes
+                        val display = if (entry.positionMinutes != null && remaining != null) {
+                            val time = localized.getString(R.string.remaining_minutes, remaining.toInt())
+                            localized.getString(R.string.notification_episode, time, label)
+                        } else label
+                        setTextViewText(row.title, display)
                         val key = EpisodeKey(episode.seriesId, episode.season, episode.number)
                         setOnClickPendingIntent(
                             row.title,

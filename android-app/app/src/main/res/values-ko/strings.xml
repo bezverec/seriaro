@@ -113,7 +113,7 @@
     <string name="unarchive">팔로우 목록으로 복원</string>
     <string name="status_archived">시리즈를 보관했습니다. 보관함 필터에서 확인할 수 있습니다.</string>
     <string name="status_unarchived">시리즈를 팔로우 목록으로 복원했습니다.</string>
-    <string name="error_archive_incomplete">모든 회차를 시청한 시리즈만 보관할 수 있습니다.</string>
+    <string name="error_archive_incomplete">보관하기 전에 모든 에피소드를 시청하거나 건너뛰세요.</string>
     <string name="mark_all_watched">모든 회차를 시청 완료로 표시</string>
     <string name="confirm_mark_all_watched">방영 예정인 회차를 포함해 불러온 모든 회차를 시청 완료로 표시할까요?</string>
     <string name="status_marked_all_watched">불러온 모든 회차를 시청 완료로 표시했습니다.</string>
@@ -314,4 +314,27 @@
     <plurals name="weekly_premiere_count">
         <item quantity="other">공개 예정 %d편</item>
     </plurals>
+    <string name="position_edit">시청 위치 설정</string>
+    <string name="position_label">시청한 시간(분)</string>
+    <string name="position_hint">0–%1$d분. 0을 입력하면 초기화됩니다.</string>
+    <string name="position_only">%1$d분에서 일시 정지</string>
+    <string name="position_total">%2$d분 중 %1$d분</string>
+    <string name="remaining_minutes">%1$d분 남음</string>
+    <string name="skip">에피소드 건너뛰기</string>
+    <string name="unskip">건너뛰기 취소</string>
+    <string name="skipped">건너뜀</string>
+    <string name="skipped_total">건너뜀 · %1$d</string>
+    <string name="returning_shows">보관함 속 시리즈의 귀환</string>
+    <string name="season_return">시즌 %1$d 발표</string>
+    <string name="year_review">연간 결산</string>
+    <string name="year_previous">이전 연도</string>
+    <string name="year_next">다음 연도</string>
+    <string name="review_empty">올해 날짜가 기록된 시청 내역이 없습니다.</string>
+    <string name="review_genres">가장 많이 시청한 장르</string>
+    <string name="review_streak">최장 연속 시청 · %1$s</string>
+    <string name="review_activity">시청 활동</string>
+    <string name="review_export">PNG로 저장</string>
+    <string name="review_total">시청 횟수 · %1$d</string>
+    <string name="review_share">이미지 공유</string>
+    <string name="review_share_confirm">이미지에 %1$s년 시청 활동, 가장 많이 시청한 시리즈와 장르가 포함됩니다. 공유할 앱을 선택할까요?</string>
 </resources>

@@ -240,7 +240,7 @@ internal fun FollowingPage(
                             ActionButton(
                                 R.string.library_archive_selection,
                                 enabled && selected.isNotEmpty() && selected.all {
-                                    it.archived || (it.episodeCount > 0u && it.episodeCount == it.watchedCount)
+                                    it.archived || (it.episodeCount > 0u && it.episodeCount == it.watchedCount + it.skippedCount)
                                 },
                             ) { apply(LibraryAction.Archive) }
                             ActionButton(R.string.cancel, onClick = stopSelecting)
@@ -297,8 +297,11 @@ internal fun FollowingPage(
                     if (names.isNotEmpty()) Subtle(names.joinToString(" · "))
                     val count = progress.watchedCount.toInt()
                     Subtle(pluralStringResource(R.plurals.watched_count, count, count, progress.episodeCount.toInt()))
+                    if (progress.skippedCount > 0u) {
+                        Subtle(stringResource(R.string.skipped_total, progress.skippedCount.toInt()))
+                    }
                     val fraction = if (progress.episodeCount == 0u) 0f
-                        else (progress.watchedCount.toFloat() / progress.episodeCount.toFloat()).coerceIn(0f, 1f)
+                        else ((progress.watchedCount + progress.skippedCount).toFloat() / progress.episodeCount.toFloat()).coerceIn(0f, 1f)
                     Box(
                         Modifier.fillMaxWidth().height(4.dp)
                             .background(MaterialTheme.colorScheme.outlineVariant)
@@ -353,6 +356,7 @@ private val FollowingFilter.label: Int
         FollowingFilter.ARCHIVED -> R.string.following_archive
         FollowingFilter.PAUSED -> R.string.following_paused
         FollowingFilter.CAUGHT_UP -> R.string.following_caught_up
+        FollowingFilter.SKIPPED -> R.string.skipped
         FollowingFilter.ALL -> R.string.following_all
     }
 
@@ -532,6 +536,8 @@ internal fun SeriesDetail(
     onRefresh: () -> Unit,
     onPair: () -> Unit,
     onWatch: (EpisodeState) -> Unit,
+    onPosition: (EpisodeKey, UInt) -> Unit,
+    onSkip: (EpisodeKey, Boolean) -> Unit,
     onRewatch: (Episode) -> Unit,
     notes: List<PersonalNote>,
     onEditNote: (EpisodeKey?) -> Unit,
@@ -549,13 +555,19 @@ internal fun SeriesDetail(
     val season = selectedSeason?.takeIf { it in seasons }
         ?: seasons.firstOrNull { it > 0u }
         ?: seasons.firstOrNull()
-    val seasonEpisodes = grouped[season].orEmpty()
+    var skippedOnly by rememberSaveable(series.id.toLong()) { mutableStateOf(false) }
+    val skipped = remember(episodes) { episodes.filter { it.skipped } }
+    val showingSkipped = skippedOnly && skipped.isNotEmpty() && focusedEpisode == null
+    val seasonEpisodes = if (showingSkipped) skipped else grouped[season].orEmpty()
+    LaunchedEffect(skipped.isEmpty(), focusedEpisode) {
+        if (skipped.isEmpty() || focusedEpisode != null) skippedOnly = false
+    }
     val hasUnwatchedEpisodes = episodes.any { !it.watched }
-    val allWatched = episodes.isNotEmpty() && !hasUnwatchedEpisodes
+    val complete = episodes.isNotEmpty() && episodes.all { it.watched || it.skipped }
     val showBulkActions = episodes.isNotEmpty() || watchedSeasons.isNotEmpty() || archived
     val hasSeasonUnwatched = seasonEpisodes.any { !it.watched }
     val hasSeasonWatched = season != null && season in watchedSeasons
-    val showSeasonActions = hasSeasonUnwatched || hasSeasonWatched
+    val showSeasonActions = !showingSkipped && (hasSeasonUnwatched || hasSeasonWatched)
     val listState = rememberLazyListState()
     LaunchedEffect(focusedEpisode, season, seasonEpisodes, enabled) {
         if (focusedEpisode == null || !enabled) return@LaunchedEffect
@@ -620,7 +632,7 @@ internal fun SeriesDetail(
                 if (watchedSeasons.isNotEmpty()) {
                     ActionButton(R.string.mark_all_unwatched, enabled) { onSetAllWatched(false) }
                 }
-                if (archived || allWatched) {
+                if (archived || complete) {
                     ActionButton(if (archived) R.string.unarchive else R.string.archive, enabled) {
                         onArchive(!archived)
                     }
@@ -629,10 +641,16 @@ internal fun SeriesDetail(
         }
         if (seasons.isNotEmpty()) item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (skipped.isNotEmpty()) {
+                    ActionButton(R.string.skipped, enabled, primary = showingSkipped) { skippedOnly = !showingSkipped }
+                }
                 seasons.forEach { number ->
                     val label = if (number == 0u) stringResource(R.string.specials)
                         else stringResource(R.string.season_n, number.toInt())
-                    SquareButton(label, enabled, primary = number == season) { selectSeason(number) }
+                    SquareButton(label, enabled, primary = !showingSkipped && number == season) {
+                        skippedOnly = false
+                        selectSeason(number)
+                    }
                 }
             }
         }
@@ -660,6 +678,8 @@ internal fun SeriesDetail(
                 }
                 ep.airDate?.let { Subtle(dateLabel(it)) }
                 ep.runtimeMinutes?.let { RuntimeLabel(it) }
+                if (item.skipped) Text(stringResource(R.string.skipped), color = MaterialTheme.colorScheme.primary)
+                item.positionMinutes?.let { PositionBar(it, ep.runtimeMinutes) }
                 if (hideDetails) {
                     ActionButton(R.string.reveal_episode_details) { revealed = true }
                 } else if (ep.overview.isNotBlank()) {
@@ -667,12 +687,13 @@ internal fun SeriesDetail(
                 }
                 val key = EpisodeKey(ep.seriesId, ep.season, ep.number)
                 notesByEpisode[key]?.let { Text(it.text) }
+                if (!item.watched) EpisodeControls(item, key, enabled, onPosition, onSkip)
                 ActionButton(R.string.edit_note, enabled) { onEditNote(key) }
                 if (item.watched) ActionButton(R.string.record_rewatch, enabled) { onRewatch(ep) }
                 ActionButton(if (item.watched) R.string.mark_unwatched else R.string.mark_watched, enabled, primary = item.watched) {
                     onWatch(item)
                 }
-                ActionButton(R.string.mark_watched_through, enabled) { onWatchThrough(ep) }
+                if (!showingSkipped) ActionButton(R.string.mark_watched_through, enabled) { onWatchThrough(ep) }
             }
         }
     }

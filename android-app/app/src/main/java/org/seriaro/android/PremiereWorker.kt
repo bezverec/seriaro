@@ -55,6 +55,7 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
             // Use the local snapshot when the catalog returns incomplete metadata.
         }
         synchronized(app.premiereNotificationLock) {
+            postSeasonReturns(app)
             postPremieres(app, today)
             postPremiereChanges(app, today)
             postWeeklyPremiereDigest(app, today)
@@ -62,6 +63,30 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
         app.notificationWatchUpdates.tryEmit(Unit)
         ContinueWatchingWidget.scheduleUpdate(app)
         return if (retryRefresh) Result.retry() else Result.success()
+    }
+
+    private fun postSeasonReturns(app: TrackerApplication) {
+        val tracker = app.tracker
+        val settings = tracker.settings()
+        if (!settings.notificationsEnabled) return
+        val context = app.localized(settings.language)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        if (!canPost(context, manager, CHANNEL_ID, R.string.notification_channel)) return
+        for (entry in tracker.pendingSeasonReturns()) {
+            val key = entry.key
+            val launch = PendingIntent.getActivity(app, 0, episodeIntent(app, key), PendingIntent.FLAG_IMMUTABLE)
+            val notice = Notification.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_premiere)
+                .setContentTitle(entry.seriesName)
+                .setContentText(context.getString(R.string.season_return, key.season.toInt()))
+                .setContentIntent(launch)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .build()
+            manager.notify("season-return-${key.seriesId}", 0, notice)
+            tracker.acknowledgeSeasonReturn(key.seriesId, key.season)
+        }
     }
 
     private fun postPremieres(app: TrackerApplication, today: String) {
@@ -240,7 +265,12 @@ internal open class PremiereWorker(context: Context, parameters: WorkerParameter
             )
         }
 
+        fun cancelSeasonReturn(app: TrackerApplication, id: UInt) {
+            app.getSystemService(NotificationManager::class.java).cancel("season-return-$id", 0)
+        }
+
         fun cancelForSeries(app: TrackerApplication, id: UInt) {
+            cancelSeasonReturn(app, id)
             val manager = app.getSystemService(NotificationManager::class.java)
             manager.activeNotifications
                 .filter {
