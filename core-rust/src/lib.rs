@@ -6,6 +6,8 @@ mod labels;
 mod personal;
 mod planning;
 mod progress;
+mod ratings;
+pub use ratings::Rating;
 mod wrapped;
 pub use progress::SeasonReturn;
 pub use wrapped::{RankedItem, YearReview};
@@ -132,8 +134,46 @@ const fn notifications_enabled_by_default() -> bool {
     true
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryLayout {
+    #[default]
+    Cards,
+    Compact,
+    Grid,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum TodaySection {
+    ContinueWatching,
+    Premieres,
+    Tonight,
+    Rediscover,
+    SeasonReturns,
+    Returned,
+}
+
+fn default_sections() -> Vec<TodaySection> {
+    use TodaySection::*;
+    vec![
+        ContinueWatching,
+        Premieres,
+        Tonight,
+        Rediscover,
+        SeasonReturns,
+        Returned,
+    ]
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, uniffi::Record)]
 pub struct Settings {
+    #[serde(default)]
+    pub library_layout: LibraryLayout,
+    #[serde(default)]
+    pub sort_by_rating: bool,
+    #[serde(default = "default_sections")]
+    pub today_sections: Vec<TodaySection>,
     pub theme: ThemeSettings,
     pub language: Language,
     #[serde(default = "default_navigation_order")]
@@ -155,6 +195,9 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            library_layout: LibraryLayout::default(),
+            sort_by_rating: false,
+            today_sections: default_sections(),
             theme: ThemeSettings::default(),
             language: Language::default(),
             navigation_order: default_navigation_order(),
@@ -225,6 +268,7 @@ pub struct EpisodeState {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct SeriesProgress {
     pub series: Series,
+    pub rating: Option<u32>,
     pub watched_count: u32,
     pub skipped_count: u32,
     pub started: bool,
@@ -380,6 +424,9 @@ pub enum LibraryAction {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct TodayOverview {
     pub date: String,
+    pub tonight: Option<NextEpisode>,
+    pub rediscover: Vec<NextEpisode>,
+    pub continuing: Vec<NextEpisode>,
     pub premieres: Vec<Premiere>,
     pub returned: Vec<NextEpisode>,
 }
@@ -424,6 +471,7 @@ pub struct Dashboard {
     pub saved_views: Vec<SavedView>,
     pub settings: Settings,
     pub following: Vec<SeriesProgress>,
+    pub top_rated: Vec<RankedItem>,
     pub planned: Vec<Series>,
     pub upcoming: Vec<Premiere>,
     pub premiere_changes: Vec<PremiereChange>,
@@ -436,6 +484,13 @@ pub struct Dashboard {
 pub struct SeriesLabel {
     pub id: u32,
     pub name: String,
+}
+
+#[derive(uniffi::Object)]
+pub struct DeferralUndo {
+    key: EpisodeKey,
+    until: String,
+    previous: Option<String>,
 }
 
 #[derive(uniffi::Object)]
@@ -669,6 +724,20 @@ impl Tracker {
         self.store.episodes(id)
     }
 
+    pub fn ratings(&self, id: u32) -> Result<Vec<Rating>> {
+        self.store.ratings(id)
+    }
+
+    pub fn set_rating(
+        &self,
+        id: u32,
+        season: Option<u32>,
+        number: Option<u32>,
+        score: Option<u32>,
+    ) -> Result<()> {
+        self.store.set_rating(id, season, number, score)
+    }
+
     pub fn set_episode_position(&self, key: EpisodeKey, minutes: u32) -> Result<()> {
         self.store
             .set_bookmark(&key, (minutes > 0).then_some(minutes))
@@ -742,6 +811,27 @@ impl Tracker {
         parse_date(&today)?;
         self.store
             .queue(&today, newest_first, pinned_only, label_id, true)
+    }
+
+    pub fn defer_with_undo(
+        &self,
+        key: EpisodeKey,
+        until: Option<String>,
+        today: String,
+    ) -> Result<Arc<DeferralUndo>> {
+        parse_date(&today)?;
+        let until = match until {
+            Some(date) => {
+                parse_date(&date)?;
+                date
+            }
+            None => planning::next_weekend(&today)?,
+        };
+        self.store.defer_with_undo(key, until, &today).map(Arc::new)
+    }
+
+    pub fn undo_deferral(&self, undo: Arc<DeferralUndo>) -> Result<()> {
+        self.store.undo_deferral(&undo)
     }
 
     pub fn defer_episode(&self, key: EpisodeKey, until: String, today: String) -> Result<()> {
@@ -1252,6 +1342,13 @@ pub fn normalize_accent(value: String) -> Result<String> {
 
 fn validated_settings(mut settings: Settings) -> Result<Settings> {
     settings.theme.accent_hex = normalize_accent(settings.theme.accent_hex)?;
+    let mut sections = std::collections::HashSet::new();
+    settings
+        .today_sections
+        .retain(|item| sections.insert(*item));
+    if settings.today_sections.is_empty() {
+        settings.today_sections = default_sections();
+    }
     if settings.navigation_order.len() != DEFAULT_NAVIGATION_ORDER.len()
         || !DEFAULT_NAVIGATION_ORDER
             .iter()

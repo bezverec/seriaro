@@ -2,10 +2,10 @@ package org.seriaro.android
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -16,7 +16,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -26,7 +25,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import org.seriaro.core.Episode
 import org.seriaro.core.EpisodeKey
-import org.seriaro.core.NextEpisode
+import org.seriaro.core.TodaySection
 import org.seriaro.core.PersonalNote
 import org.seriaro.core.SavedView
 import org.seriaro.core.SeasonReturn
@@ -39,7 +38,7 @@ internal fun TodayPage(
     today: TodayOverview,
     returns: List<SeasonReturn>,
     onRestore: (UInt) -> Unit,
-    continuation: List<NextEpisode>,
+    sections: List<TodaySection>,
     timeBudget: UInt?,
     viewingOptions: ViewingOptions?,
     onTimeBudget: (UInt?) -> Unit,
@@ -48,6 +47,7 @@ internal fun TodayPage(
     onBack: () -> Unit,
     onOpen: (EpisodeKey) -> Unit,
     onWatch: (Episode) -> Unit,
+    onDefer: (EpisodeKey, String?) -> Unit,
 ) {
     var pickingTime by rememberSaveable { mutableStateOf(value = false) }
     if (pickingTime) {
@@ -61,11 +61,7 @@ internal fun TodayPage(
             onDismiss = { pickingTime = false },
         )
     }
-    val remaining = remember(today, continuation) {
-        val listed = today.returned.map { it.episode.todayKey() } + today.premieres.map { it.episode.todayKey() }
-        val visibleKeys = listed.toSet()
-        continuation.filterNot { it.episode.todayKey() in visibleKeys }
-    }
+
     LazyColumn(contentPadding = screenPadding, verticalArrangement = screenSpacing) {
         item {
             ActionButton(R.string.back, onClick = onBack)
@@ -98,22 +94,54 @@ internal fun TodayPage(
             items(timeChoices, key = { "timed-${it.episode.todayKey()}" }) { entry ->
                 TodayEpisode(
                     entry.seriesName, entry.episode, false, spoilerFree, enabled, onOpen, onWatch,
-                    entry.positionMinutes, entry.remainingMinutes,
+                    onDefer, entry.positionMinutes, entry.remainingMinutes,
                 )
             }
         } else {
-            if (returns.isNotEmpty()) {
-                item { Text(stringResource(R.string.returning_shows), style = MaterialTheme.typography.titleMedium) }
-                items(returns, key = { "return-${it.key.seriesId}" }) { entry ->
-                    BorderedPanel(Modifier.clickable(enabled = enabled) { onOpen(entry.key) }) {
-                        Text(entry.seriesName, style = MaterialTheme.typography.titleLarge)
-                        Subtle(stringResource(R.string.season_return, entry.key.season.toInt()))
-                        entry.airDate?.let { Subtle(dateLabel(it)) }
-                        ActionButton(R.string.unarchive, enabled) { onRestore(entry.key.seriesId) }
+            val shown = sections.filter { section ->
+                when (section) {
+                    TodaySection.CONTINUE_WATCHING -> today.continuing.isNotEmpty()
+                    TodaySection.PREMIERES -> today.premieres.isNotEmpty()
+                    TodaySection.TONIGHT -> today.tonight != null
+                    TodaySection.REDISCOVER -> today.rediscover.isNotEmpty()
+                    TodaySection.SEASON_RETURNS -> returns.isNotEmpty()
+                    TodaySection.RETURNED -> today.returned.isNotEmpty()
+                }
+            }
+            if (shown.isEmpty()) item { BorderedPanel { Subtle(stringResource(R.string.today_empty)) } }
+            for (section in shown) {
+                item(key = section.name) { Text(stringResource(section.label), style = MaterialTheme.typography.titleMedium) }
+                when (section) {
+                    TodaySection.SEASON_RETURNS -> items(returns, key = { "return-${it.key.seriesId}" }) { entry ->
+                        BorderedPanel(Modifier.clickable(enabled = enabled) { onOpen(entry.key) }) {
+                            Text(entry.seriesName, style = MaterialTheme.typography.titleLarge)
+                            Subtle(stringResource(R.string.season_return, entry.key.season.toInt()))
+                            entry.airDate?.let { Subtle(dateLabel(it)) }
+                            ActionButton(R.string.unarchive, enabled) { onRestore(entry.key.seriesId) }
+                        }
+                    }
+                    TodaySection.PREMIERES -> items(today.premieres, key = { "premiere-${it.episode.todayKey()}" }) { entry ->
+                        TodayEpisode(
+                            entry.seriesName, entry.episode, entry.watched, spoilerFree, enabled, onOpen, onWatch,
+                            onDefer, entry.positionMinutes, entry.remainingMinutes,
+                        )
+                    }
+                    else -> {
+                        val entries = when (section) {
+                            TodaySection.CONTINUE_WATCHING -> today.continuing
+                            TodaySection.REDISCOVER -> today.rediscover
+                            TodaySection.TONIGHT -> listOfNotNull(today.tonight)
+                            else -> today.returned
+                        }
+                        items(entries, key = { "${section.name}-${it.episode.todayKey()}" }) { entry ->
+                            TodayEpisode(
+                                entry.seriesName, entry.episode, false, spoilerFree, enabled, onOpen, onWatch,
+                                onDefer, entry.positionMinutes, entry.remainingMinutes,
+                            )
+                        }
                     }
                 }
             }
-            todaySections(today, remaining, returns.isEmpty(), spoilerFree, enabled, onOpen, onWatch)
         }
     }
 }
@@ -134,51 +162,20 @@ private fun ViewingPlanCard(
                 spoilerFree || episode.name.isBlank() -> code
                 else -> stringResource(R.string.notification_episode, code, episode.name)
             }
-            SquareButton(label, enabled) { onOpen(episode.todayKey()) }
+            Text(label, Modifier.fillMaxWidth().clickable(enabled) { onOpen(episode.todayKey()) }.padding(vertical = 12.dp))
         }
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.todaySections(
-    today: TodayOverview,
-    remaining: List<NextEpisode>,
-    showEmpty: Boolean,
-    spoilerFree: Boolean,
-    enabled: Boolean,
-    onOpen: (EpisodeKey) -> Unit,
-    onWatch: (Episode) -> Unit,
-) {
-    if (today.premieres.isNotEmpty()) {
-        item { Text(stringResource(R.string.today_premieres), style = MaterialTheme.typography.titleMedium) }
-        items(today.premieres, key = { "premiere-${it.episode.todayKey()}" }) { entry ->
-            TodayEpisode(
-                entry.seriesName, entry.episode, entry.watched, spoilerFree, enabled, onOpen, onWatch,
-                entry.positionMinutes, entry.remainingMinutes,
-            )
-        }
+internal val TodaySection.label: Int
+    get() = when (this) {
+        TodaySection.CONTINUE_WATCHING -> R.string.continue_watching
+        TodaySection.PREMIERES -> R.string.today_premieres
+        TodaySection.REDISCOVER -> R.string.today_rediscover
+        TodaySection.TONIGHT -> R.string.today_tonight
+        TodaySection.SEASON_RETURNS -> R.string.returning_shows
+        TodaySection.RETURNED -> R.string.today_returned
     }
-    if (remaining.isNotEmpty()) {
-        item { Text(stringResource(R.string.continue_watching), style = MaterialTheme.typography.titleMedium) }
-        items(remaining, key = { "continue-${it.episode.todayKey()}" }) { entry ->
-            TodayEpisode(
-                entry.seriesName, entry.episode, false, spoilerFree, enabled, onOpen, onWatch,
-                entry.positionMinutes, entry.remainingMinutes,
-            )
-        }
-    }
-    if (today.returned.isNotEmpty()) {
-        item { Text(stringResource(R.string.today_returned), style = MaterialTheme.typography.titleMedium) }
-        items(today.returned, key = { "returned-${it.episode.todayKey()}" }) { entry ->
-            TodayEpisode(
-                entry.seriesName, entry.episode, false, spoilerFree, enabled, onOpen, onWatch,
-                entry.positionMinutes, entry.remainingMinutes,
-            )
-        }
-    }
-    if (showEmpty && today.premieres.isEmpty() && remaining.isEmpty() && today.returned.isEmpty()) {
-        item { BorderedPanel { Subtle(stringResource(R.string.today_empty)) } }
-    }
-}
 
 @Composable
 private fun TimeBudgetDialog(
@@ -223,10 +220,21 @@ private fun TodayEpisode(
     enabled: Boolean,
     onOpen: (EpisodeKey) -> Unit,
     onWatch: (Episode) -> Unit,
+    onDefer: (EpisodeKey, String?) -> Unit,
     positionMinutes: UInt?,
     remainingMinutes: UInt?,
 ) {
-    BorderedPanel(Modifier.clickable(enabled = enabled) { onOpen(episode.todayKey()) }) {
+    val key = episode.todayKey()
+    EpisodePanel(
+        enabled, { onOpen(key) },
+        onWatch = if (watched) null else ({ onWatch(episode) }),
+        onDefer = if (watched) null else ({ onDefer(key, it) }),
+        actions = listOf(Choice(R.string.open_series) { onOpen(key) }),
+        primary = {
+            if (watched) Subtle(stringResource(R.string.watched))
+            else ActionButton(R.string.mark_watched, enabled) { onWatch(episode) }
+        },
+    ) {
         Text(seriesName, style = MaterialTheme.typography.titleLarge)
         EpisodeCode(episode.season, episode.number)
         if (positionMinutes != null) {
@@ -236,14 +244,11 @@ private fun TodayEpisode(
         if (!spoilerFree || watched) {
             Text(episode.name.ifBlank { stringResource(R.string.untitled_episode) })
         }
-        if (watched) Subtle(stringResource(R.string.watched))
-        else ActionButton(R.string.mark_watched, enabled) { onWatch(episode) }
     }
 }
 
 private fun Episode.todayKey() = EpisodeKey(seriesId, season, number)
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SavedViewsControl(
     views: List<SavedView>,
@@ -296,7 +301,7 @@ internal fun SavedViewsControl(
                                 onApply(view)
                                 close()
                             }
-                            ActionButton(R.string.remove_view, enabled) { onRemove(view) }
+                            MoreMenu(enabled, listOf(Choice(R.string.remove_view) { onRemove(view) }))
                         }
                     }
                 }

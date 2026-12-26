@@ -22,6 +22,8 @@ import org.seriaro.core.CoreException
 import org.seriaro.core.Dashboard
 import org.seriaro.core.Episode
 import org.seriaro.core.EpisodeKey
+import org.seriaro.core.DeferralUndo
+import org.seriaro.core.Rating
 import org.seriaro.core.EpisodeState
 import org.seriaro.core.FollowingFilter
 import org.seriaro.core.HistoryPeriod
@@ -58,15 +60,17 @@ internal class UiMessage private constructor(
     val autoDismiss: Boolean,
     val bulkUndo: BulkWatchUndo? = null,
     val undoRewatch: String? = null,
+    val undoDeferral: DeferralUndo? = null,
 ) {
-    val canUndo get() = bulkUndo != null || undoRewatch != null
+    val canUndo get() = bulkUndo != null || undoRewatch != null || undoDeferral != null
 
     companion object {
         fun status(
             @StringRes text: Int,
             bulkUndo: BulkWatchUndo? = null,
             undoRewatch: String? = null,
-        ) = UiMessage(text, true, bulkUndo, undoRewatch)
+            undoDeferral: DeferralUndo? = null,
+        ) = UiMessage(text, autoDismiss = true, bulkUndo, undoRewatch, undoDeferral)
         fun error(@StringRes text: Int) = UiMessage(text, autoDismiss = false)
     }
 }
@@ -89,6 +93,7 @@ internal data class ScreenState(
     val episodes: List<EpisodeState> = emptyList(),
     val watchedSeasons: List<UInt> = emptyList(),
     val notes: List<PersonalNote> = emptyList(),
+    val ratings: List<Rating> = emptyList(),
     val editingNote: PersonalNote? = null,
     val newEpisodes: List<NextEpisode>? = null,
     val newestFirst: Boolean = true,
@@ -184,6 +189,11 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
         snapshot(null).copy(message = UiMessage.status(R.string.status_unfollowed))
     }
 
+    fun rate(id: UInt, season: UInt?, number: UInt?, score: UInt?) = operation {
+        app.tracker.setRating(id, season, number, score)
+        snapshot()
+    }
+
     fun watched(state: EpisodeState) = operation {
         val episode = state.episode
         app.tracker.setWatchedOn(
@@ -245,6 +255,10 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
     fun undoWatchChange(message: UiMessage) {
         if (state.value.message !== message || !message.canUndo) return
         operation {
+            message.undoDeferral?.let {
+                app.tracker.undoDeferral(it)
+                return@operation snapshot().copy(message = UiMessage.status(R.string.status_episode_resumed))
+            }
             message.bulkUndo?.let(app.tracker::undoBulkWatch)
             message.undoRewatch?.let(app.tracker::removeRewatch)
             snapshot().copy(message = UiMessage.status(R.string.status_watch_undone))
@@ -309,9 +323,8 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
 
     fun deferEpisode(key: EpisodeKey, until: String?) = operation {
         val today = localDate()
-        if (until == null) app.tracker.deferToWeekend(key, today)
-        else app.tracker.deferEpisode(key, until, today)
-        snapshot().copy(message = UiMessage.status(R.string.status_episode_deferred))
+        val undo = app.tracker.deferWithUndo(key, until, today)
+        snapshot().copy(message = UiMessage.status(R.string.status_episode_deferred, undoDeferral = undo))
     }
 
     fun resumeEpisode(key: EpisodeKey) = operation {
@@ -458,7 +471,7 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
         snapshot().copy(message = message)
     }
 
-    fun applySettings(settings: Settings) = operation {
+    fun applySettings(settings: Settings, showConfirmation: Boolean = true) = operation {
         synchronized(app.premiereNotificationLock) {
             app.tracker.setSettings(settings)
             if (settings.spoilerFree && dashboard?.settings?.spoilerFree != true) {
@@ -466,7 +479,7 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
             }
         }
         PremiereWorker.applyNotificationPreferences(app, dashboard?.settings, settings)
-        snapshot().copy(message = UiMessage.status(R.string.status_saved))
+        snapshot().copy(message = if (showConfirmation) UiMessage.status(R.string.status_saved) else null)
     }
 
     fun saveWebDav(url: String, username: String, password: String) = operation {
@@ -606,6 +619,7 @@ internal class TrackerViewModel(application: Application) : AndroidViewModel(app
             episodes = updatedDetail?.let { app.tracker.episodes(it.id) }.orEmpty(),
             watchedSeasons = updatedDetail?.let { app.tracker.watchedSeasons(it.id) }.orEmpty(),
             notes = updatedDetail?.let { app.tracker.seriesNotes(it.id) }.orEmpty(),
+            ratings = updatedDetail?.let { app.tracker.ratings(it.id) }.orEmpty(),
             editingNote = editingNote?.takeIf { it.seriesId == updatedDetail?.id },
             queueLabel = activeQueueLabel,
             watchStatistics = watchStatistics?.let { app.tracker.watchStatistics(today) },

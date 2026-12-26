@@ -337,4 +337,23 @@
     <string name="review_total">bejlu\'pu\' · %1$d</string>
     <string name="review_share">mIllogh yIbon</string>
     <string name="review_share_confirm">DIS %1$s Daleghpu\'bogh lutmey, lut Seghmey je cha\' mIllogh. DabonmeH De\'wI\' mIw DawIv\'a\'?</string>
+    <string name="more_actions">latlh DuHmey</string>
+    <string name="filters">wIvmeH DuHmey</string>
+    <string name="active_filters">wIvmeH DuHmey · %1$d</string>
+    <string name="reset_filters">wIvmeH DuHmey tIchoHHa’</string>
+    <string name="library_display">buv pa’ cha’meH mIw</string>
+    <string name="layout_cards">navmey</string>
+    <string name="layout_compact">mach</string>
+    <string name="layout_grid">mIllogh tlheghmey</string>
+    <string name="sort_rating">wa’DIch patlh jenqu’ tIcha’</string>
+    <string name="rate_series">lut patlh yIwIv</string>
+    <string name="rate_season">DIS poH patlh yIwIv</string>
+    <string name="rate_episode">lut ’ay’ patlh yIwIv</string>
+    <string name="rating_score">★ %1$d/10</string>
+    <string name="clear_rating">patlh yIteq</string>
+    <string name="top_rated">lutmeylIj patlh jenqu’</string>
+    <string name="today_tonight">DaHjaj ram lut</string>
+    <string name="today_rediscover">qaStaHvIS poH nI’ Daleghbe’pu’</string>
+    <string name="today_sections">DaHjaj ’ay’mey</string>
+    <string name="episode_gestures">Daleghpu’chugh nIH DopDaq yIvIHmoH. Hogh Dorpa’ DaleghmeH poS DopDaq yIvIHmoH. latlh DuHmey DaleghmeH yI’uch.</string>
 </resources>

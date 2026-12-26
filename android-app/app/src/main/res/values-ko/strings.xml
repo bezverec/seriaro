@@ -337,4 +337,23 @@
     <string name="review_total">시청 횟수 · %1$d</string>
     <string name="review_share">이미지 공유</string>
     <string name="review_share_confirm">이미지에 %1$s년 시청 활동, 가장 많이 시청한 시리즈와 장르가 포함됩니다. 공유할 앱을 선택할까요?</string>
+    <string name="more_actions">추가 작업</string>
+    <string name="filters">필터</string>
+    <string name="active_filters">필터 · %1$d</string>
+    <string name="reset_filters">필터 초기화</string>
+    <string name="library_display">보관함 보기</string>
+    <string name="layout_cards">카드</string>
+    <string name="layout_compact">간결하게</string>
+    <string name="layout_grid">포스터 격자</string>
+    <string name="sort_rating">높은 평점순</string>
+    <string name="rate_series">시리즈 평가</string>
+    <string name="rate_season">시즌 평가</string>
+    <string name="rate_episode">에피소드 평가</string>
+    <string name="rating_score">★ %1$d/10</string>
+    <string name="clear_rating">평점 삭제</string>
+    <string name="top_rated">내 평점이 높은 시리즈</string>
+    <string name="today_tonight">오늘 밤 추천</string>
+    <string name="today_rediscover">오랜만에 이어보기</string>
+    <string name="today_sections">오늘 화면 구성</string>
+    <string name="episode_gestures">오른쪽으로 밀면 시청 완료로 표시하고 왼쪽으로 밀면 주말로 미룹니다. 길게 누르면 추가 작업이 열립니다.</string>
 </resources>

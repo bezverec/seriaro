@@ -1,9 +1,7 @@
 package org.seriaro.android
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
 import org.seriaro.core.Episode
 import org.seriaro.core.EpisodeKey
 import org.seriaro.core.NextEpisode
@@ -37,7 +34,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun NewEpisodesPage(
     entries: List<NextEpisode>?,
@@ -59,23 +55,12 @@ internal fun NewEpisodesPage(
     onDefer: (EpisodeKey, String?) -> Unit,
     onResume: (EpisodeKey) -> Unit,
 ) {
-    var deferralTarget by rememberSaveable { mutableStateOf<LongArray?>(null) }
-    deferralTarget?.let { target ->
-        val key = EpisodeKey(target[0].toUInt(), target[1].toUInt(), target[2].toUInt())
-        DeferEpisodeDialog(
-            enabled = enabled,
-            onChoose = { until ->
-                deferralTarget = null
-                onDefer(key, until)
-            },
-            onDismiss = { deferralTarget = null },
-        )
-    }
+
     LazyColumn(contentPadding = screenPadding, verticalArrangement = screenSpacing) {
         item {
             ActionButton(R.string.back, onClick = onBack)
             SectionHeading(R.string.new_episodes)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Filters(listOf(!newestFirst, pinnedOnly, showDeferred, labelId != null).count { it }) {
                 ActionButton(R.string.newest_first, enabled, primary = newestFirst) {
                     if (!newestFirst) onSort(true)
                 }
@@ -109,7 +94,15 @@ internal fun NewEpisodesPage(
         items(entries.orEmpty(), key = { episodeKey(EpisodeKey(it.episode.seriesId, it.episode.season, it.episode.number)) }) { entry ->
             val episode = entry.episode
             val key = EpisodeKey(episode.seriesId, episode.season, episode.number)
-            BorderedPanel(Modifier.clickable(enabled = enabled) { onOpen(key) }) {
+            EpisodePanel(
+                enabled, { onOpen(key) }, { onWatch(episode) },
+                onDefer = if (showDeferred) null else ({ onDefer(key, it) }),
+                actions = buildList {
+                    add(Choice(R.string.open_series) { onOpen(key) })
+                    if (showDeferred) add(Choice(R.string.resume_episode) { onResume(key) })
+                },
+                primary = { ActionButton(R.string.mark_watched, enabled) { onWatch(episode) } },
+            ) {
                 Text(entry.seriesName, style = MaterialTheme.typography.titleLarge)
                 EpisodeCode(episode.season, episode.number)
                 if (!spoilerFree) {
@@ -118,16 +111,7 @@ internal fun NewEpisodesPage(
                 episode.airDate?.let { Subtle(dateLabel(it)) }
                 entry.positionMinutes?.let { PositionBar(it, episode.runtimeMinutes) }
                 entry.deferredUntil?.let { Subtle(stringResource(R.string.deferred_until, dateLabel(it))) }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ActionButton(R.string.mark_watched, enabled) { onWatch(episode) }
-                    if (showDeferred) {
-                        ActionButton(R.string.resume_episode, enabled) { onResume(key) }
-                    } else {
-                        ActionButton(R.string.defer_episode, enabled) {
-                            deferralTarget = longArrayOf(key.seriesId.toLong(), key.season.toLong(), key.number.toLong())
-                        }
-                    }
-                }
+
             }
         }
     }
@@ -135,7 +119,7 @@ internal fun NewEpisodesPage(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DeferEpisodeDialog(
+internal fun DeferEpisodeDialog(
     enabled: Boolean,
     onChoose: (String?) -> Unit,
     onDismiss: () -> Unit,
@@ -178,7 +162,6 @@ private fun DeferEpisodeDialog(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun WatchHistoryPage(
     state: ScreenState,
@@ -193,11 +176,11 @@ internal fun WatchHistoryPage(
         item {
             ActionButton(R.string.back, onClick = onBack)
             SectionHeading(R.string.watch_history)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 ActionButton(R.string.watch_statistics, enabled, onClick = onStatistics)
-                ActionButton(R.string.export_watch_history, enabled, onClick = onExport)
+                MoreMenu(enabled, listOf(Choice(R.string.export_watch_history, onExport)))
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Filters(if (state.historyPeriod != null || state.historyFilter != WatchHistoryFilter.THIS_WEEK) 1 else 0) {
                 WatchHistoryFilter.entries.forEach { filter ->
                     val active = state.historyPeriod == null && state.historyFilter == filter
                     ActionButton(filter.label, enabled, primary = active) {

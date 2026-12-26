@@ -148,7 +148,7 @@ internal fun YearReviewPanel(review: YearReview, enabled: Boolean, onYear: (Int)
             ActionButton(R.string.review_export, enabled && !saving, primary = true) {
                 saveImage.launch("seriaro-${review.year}.png")
             }
-            ActionButton(R.string.review_share, enabled && !saving) { confirming = true }
+            MoreMenu(enabled && !saving, listOf(Choice(R.string.review_share) { confirming = true }))
         }
     }
 }

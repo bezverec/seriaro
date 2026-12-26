@@ -6,7 +6,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -87,15 +86,11 @@ internal fun AssignSeriesLabels(
     assigned: List<UInt>,
     enabled: Boolean,
     onChange: (UInt, Boolean) -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    if (labels.isEmpty()) return
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    val names = labels.filter { it.id in assigned }.map { it.name }
-    ActionButton(R.string.series_labels, enabled) { expanded = true }
-    if (names.isNotEmpty()) Subtle(names.joinToString(" · "))
-    if (expanded) {
+    if (labels.isNotEmpty()) {
         AlertDialog(
-            onDismissRequest = { expanded = false },
+            onDismissRequest = { onDismiss() },
             title = { Text(stringResource(R.string.series_labels)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -125,12 +120,11 @@ internal fun AssignSeriesLabels(
             shape = RectangleShape,
             modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outline),
             tonalElevation = 0.dp,
-            confirmButton = { ActionButton(R.string.confirm) { expanded = false } },
+            confirmButton = { ActionButton(R.string.confirm) { onDismiss() } },
         )
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LabelsPage(
     labels: List<SeriesLabel>,
@@ -154,7 +148,7 @@ internal fun LabelsPage(
                 Text(label.name, style = MaterialTheme.typography.titleMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ActionButton(R.string.label_rename, enabled) { model.editLabel(label) }
-                    ActionButton(R.string.label_delete, enabled) { deletingId = label.id.toLong() }
+                    MoreMenu(enabled, listOf(Choice(R.string.label_delete) { deletingId = label.id.toLong() }))
                 }
             }
         }

@@ -26,7 +26,7 @@ use crate::{LibraryMatch, SeriesStatus, ViewingOptions, ViewingPlan};
 
 pub(crate) const MAX_BACKUP_BYTES: usize = 32 * 1024 * 1024;
 const SCHEMA_VERSION: u32 = 1;
-const DB_VERSION: u32 = 11;
+const DB_VERSION: u32 = 12;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL);
@@ -95,6 +95,8 @@ struct Backup {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bookmarks: Vec<progress::Bookmark>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ratings: Vec<crate::Rating>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     archive_seasons: Vec<(u32, u32)>,
 }
 
@@ -127,6 +129,20 @@ impl Store {
 
     fn lock(&self) -> Result<MutexGuard<'_, Connection>> {
         self.0.lock().map_err(|_| CoreError::Database)
+    }
+
+    pub(crate) fn ratings(&self, id: u32) -> Result<Vec<crate::Rating>> {
+        crate::ratings::read(&*self.lock()?, Some(id))
+    }
+
+    pub(crate) fn set_rating(
+        &self,
+        id: u32,
+        season: Option<u32>,
+        number: Option<u32>,
+        score: Option<u32>,
+    ) -> Result<()> {
+        crate::ratings::set(&*self.lock()?, id, season, number, score)
     }
 
     pub(crate) fn set_bookmark(&self, key: &EpisodeKey, minutes: Option<u32>) -> Result<()> {
@@ -184,11 +200,12 @@ impl Store {
                     (SELECT COUNT(*) FROM bookmarks b JOIN episodes USING (series_id, season, number)
                      WHERE b.series_id = f.id AND b.minutes = 0),
                     EXISTS(SELECT 1 FROM bookmarks b JOIN episodes USING (series_id, season, number)
-                           WHERE b.series_id = f.id)
+                           WHERE b.series_id = f.id),
+                    (SELECT score FROM ratings WHERE series_id = f.id AND season = -1 AND number = 0)
              FROM following f ORDER BY f.pinned DESC, f.name COLLATE NOCASE, f.id",
         )?;
         let mut label_ids = labels::read_assignments(&conn)?;
-        let following: Vec<SeriesProgress> = stmt
+        let mut following: Vec<SeriesProgress> = stmt
             .query_map([start], |row| {
                 let series = read_series(row)?;
                 Ok(SeriesProgress {
@@ -197,6 +214,7 @@ impl Store {
                     archived: row.get(5)?,
                     watched_count: row.get(6)?,
                     skipped_count: row.get(15)?,
+                    rating: row.get(17)?,
                     started: row.get::<_, u32>(6)? > 0 || row.get(16)?,
                     episode_count: row.get(7)?,
                     premiere_policy: read_premiere_policy(row, 8)?,
@@ -212,40 +230,75 @@ impl Store {
             .filter(|show| show.archived)
             .map(|show| show.series.id)
             .collect();
-        let today = TodayOverview {
+        let settings = read_settings(&conn)?;
+        if settings.sort_by_rating {
+            following.sort_by_key(|show| std::cmp::Reverse(show.rating));
+        }
+        let deferred: HashSet<_> = planning::read_deferrals(&conn)?
+            .into_iter()
+            .filter(|item| item.until.as_str() > start)
+            .map(|item| (item.key.series_id, item.key.season, item.key.number))
+            .collect();
+        let mut today = TodayOverview {
+            continuing: Vec::new(),
+            rediscover: Vec::new(),
+            tonight: None,
             date: start.to_owned(),
             premieres: read_premieres(&conn, start, start, PremiereSelection::Calendar, true)?
                 .into_iter()
-                .filter(|entry| !archived.contains(&entry.episode.series_id))
+                .filter(|entry| {
+                    !archived.contains(&entry.episode.series_id)
+                        && !deferred.contains(&episode_id(&entry.episode))
+                })
                 .collect(),
             returned: read_queue(&conn, start, true, false, None, QueueMode::Returned)?,
         };
+        let continue_watching = read_next_episodes(&conn, start, u32::MAX, None, false)?;
+        organize_today(
+            &conn,
+            &mut today,
+            &settings.today_sections,
+            &following,
+            &continue_watching,
+        )?;
+        let mut top_rated = following
+            .iter()
+            .filter_map(|show| {
+                show.rating.map(|score| crate::RankedItem {
+                    name: show.series.name.clone(),
+                    count: score,
+                })
+            })
+            .collect::<Vec<_>>();
+        top_rated.sort_by_key(|item| std::cmp::Reverse(item.count));
+        top_rated.truncate(5);
         Ok(Dashboard {
             today,
+            top_rated,
             season_returns: progress::returns(&conn, false)?,
             saved_views: saved_views::read(&conn)?,
-            settings: read_settings(&conn)?,
+            settings,
             following,
             upcoming: read_premieres(&conn, start, end, PremiereSelection::Calendar, hide_paused)?,
             premiere_changes: planning::recent_changes(&conn, start, hide_paused, false)?,
             backup_status: backup_state::status(&conn, start)?,
-            continue_watching: read_next_episodes(&conn, start, u32::MAX, None)?,
+            continue_watching,
             labels: labels::read(&conn)?,
             planned: read_planned(&conn)?,
         })
     }
 
     pub(crate) fn continue_watching(&self, today: &str, limit: u32) -> Result<Vec<NextEpisode>> {
-        read_next_episodes(&*self.lock()?, today, limit, None)
+        read_next_episodes(&*self.lock()?, today, limit, None, false)
     }
 
     pub(crate) fn episodes_within(&self, today: &str, minutes: u32) -> Result<Vec<NextEpisode>> {
-        read_next_episodes(&*self.lock()?, today, u32::MAX, Some(minutes))
+        read_next_episodes(&*self.lock()?, today, u32::MAX, Some(minutes), false)
     }
 
     pub(crate) fn viewing_options(&self, today: &str, minutes: u32) -> Result<ViewingOptions> {
         let conn = self.lock()?;
-        let choices = read_next_episodes(&conn, today, u32::MAX, Some(minutes))?;
+        let choices = read_next_episodes(&conn, today, u32::MAX, Some(minutes), false)?;
         let plans = read_viewing_plans(&conn, &choices, today, minutes)?;
         Ok(ViewingOptions { choices, plans })
     }
@@ -302,6 +355,49 @@ impl Store {
             label_id,
             mode,
         )
+    }
+
+    pub(crate) fn defer_with_undo(
+        &self,
+        key: EpisodeKey,
+        until: String,
+        today: &str,
+    ) -> Result<crate::DeferralUndo> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let previous = tx.query_row(
+            "SELECT until_date FROM episode_deferrals WHERE series_id=? AND season=? AND number=?",
+            params![key.series_id, key.season, key.number],
+            |row| row.get(0),
+        ).optional()?;
+        planning::set_deferral(&tx, &key, Some(&until), today)?;
+        tx.commit()?;
+        Ok(crate::DeferralUndo {
+            key,
+            until,
+            previous,
+        })
+    }
+
+    pub(crate) fn undo_deferral(&self, undo: &crate::DeferralUndo) -> Result<()> {
+        let key = &undo.key;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let removed = tx.execute(
+            "DELETE FROM episode_deferrals WHERE series_id=? AND season=? AND number=? AND until_date=?",
+            params![key.series_id, key.season, key.number, undo.until],
+        )?;
+        if removed == 0 {
+            return Err(CoreError::UndoUnavailable);
+        }
+        if let Some(previous) = &undo.previous {
+            tx.execute(
+                "INSERT INTO episode_deferrals(series_id,season,number,until_date) VALUES(?,?,?,?)",
+                params![key.series_id, key.season, key.number, previous],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     pub(crate) fn set_deferral(
@@ -584,6 +680,11 @@ impl Store {
             entry.key.series_id = catalog.series.id;
         }
         progress::restore(&tx, &bookmarks)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO ratings(series_id,season,number,score)
+             SELECT ?,season,number,score FROM ratings WHERE series_id = ?",
+            ids,
+        )?;
         personal::relink(&tx, legacy_id, catalog.series.id)?;
         tx.execute("DELETE FROM following WHERE id = ?", [legacy_id])?;
         tx.commit()?;
@@ -1053,6 +1154,7 @@ impl Store {
             rewatches: personal::rewatches(&conn)?,
             saved_views: saved_views::export(&conn)?,
             bookmarks: progress::bookmarks(&conn, None)?,
+            ratings: crate::ratings::read(&conn, None)?,
             archive_seasons: progress::archive_seasons(&conn)?,
         };
         let bytes = serde_json::to_vec_pretty(&backup).map_err(|_| CoreError::InvalidBackup)?;
@@ -1167,6 +1269,7 @@ impl Store {
             )?;
         }
         progress::restore(&tx, &backup.bookmarks)?;
+        crate::ratings::restore(&tx, &backup.ratings)?;
         labels::restore(&tx, backup.labels)?;
         saved_views::restore(&tx, backup.saved_views)?;
         personal::restore(&tx, backup.notes, backup.rewatches)?;
@@ -1286,7 +1389,7 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     match version {
         DB_VERSION => return Ok(()),
         0 => tx.execute_batch(SCHEMA_V1)?,
-        1..=10 => {}
+        1..=11 => {}
         _ => return Err(CoreError::DatabaseVersion),
     }
     if version < 2 {
@@ -1364,7 +1467,10 @@ fn migrate(conn: &mut Connection) -> Result<()> {
              ALTER TABLE episodes ADD COLUMN runtime_minutes INTEGER CHECK (runtime_minutes BETWEEN 1 AND 1440);",
         )?;
     }
-    progress::migrate(&tx)?;
+    if version < 11 {
+        progress::migrate(&tx)?;
+    }
+    crate::ratings::migrate(&tx)?;
     tx.pragma_update(None, "user_version", DB_VERSION)?;
     tx.commit()?;
     Ok(())
@@ -1509,7 +1615,7 @@ fn read_queue(
          FROM pending_episodes e JOIN following f ON f.id = e.series_id
          LEFT JOIN episode_deferrals d ON (d.series_id, d.season, d.number) =
               (e.series_id, e.season, e.number)
-         WHERE e.air_date < ?1 AND f.archived = 0 AND f.paused = 0
+         WHERE (e.air_date < ?1 OR (?4 = 1 AND e.air_date = ?1)) AND f.archived = 0 AND f.paused = 0
            AND (NOT ?2 OR f.pinned = 1)
            AND (?3 IS NULL OR EXISTS(
                SELECT 1 FROM series_labels sl WHERE sl.series_id = f.id AND sl.label_id = ?3
@@ -1532,11 +1638,81 @@ fn read_queue(
     Ok(results)
 }
 
+fn organize_today(
+    conn: &Connection,
+    today: &mut TodayOverview,
+    sections: &[crate::TodaySection],
+    following: &[SeriesProgress],
+    continuation: &[NextEpisode],
+) -> Result<()> {
+    use crate::TodaySection::*;
+    let date = parse_date(&today.date)?;
+    let mut listed = HashSet::new();
+    if sections.contains(&Premieres) {
+        listed.extend(today.premieres.iter().map(|p| episode_id(&p.episode)));
+    }
+    if sections.contains(&Returned) {
+        listed.extend(today.returned.iter().map(|p| episode_id(&p.episode)));
+    }
+    let eligible = |entry: &&NextEpisode| !listed.contains(&episode_id(&entry.episode));
+    let mut dormant = HashSet::new();
+    if sections.contains(&Rediscover) {
+        let mut stmt = conn.prepare(
+            "SELECT series_id FROM (
+                SELECT series_id, watched_on FROM watched
+                UNION ALL SELECT series_id, watched_on FROM rewatches
+             ) GROUP BY series_id HAVING MAX(watched_on) <= date(?1, '-30 days')",
+        )?;
+        dormant = stmt
+            .query_map([&today.date], |row| row.get::<_, u32>(0))?
+            .collect::<rusqlite::Result<_>>()?;
+    }
+    let mut next = continuation
+        .iter()
+        .filter(eligible)
+        .cloned()
+        .collect::<Vec<_>>();
+    if sections.contains(&Tonight) {
+        let shows: HashMap<_, _> = following
+            .iter()
+            .map(|show| (show.series.id, show))
+            .collect();
+        let mut candidates = read_next_episodes(conn, &today.date, u32::MAX, None, true)?;
+        candidates.retain(|entry| {
+            let id = entry.episode.series_id;
+            eligible(&entry)
+                && entry.position_minutes.is_none()
+                && (!dormant.contains(&id) || !sections.contains(&ContinueWatching))
+        });
+        // Prefer a new show, then a pinned or highly rated one. Rotate equal picks daily.
+        let priority = |item: &NextEpisode| {
+            let show = shows[&item.episode.series_id];
+            (!show.started, show.pinned, show.rating.unwrap_or(0))
+        };
+        if let Some(best) = candidates.iter().map(priority).max() {
+            candidates.retain(|item| priority(item) == best);
+            let index = date.ordinal0() as usize % candidates.len();
+            let pick = candidates.swap_remove(index);
+            next.retain(|item| item.episode.series_id != pick.episode.series_id);
+            today.tonight = Some(pick);
+        }
+    }
+    (today.rediscover, today.continuing) = next.into_iter().partition(|item| {
+        item.position_minutes.is_none() && dormant.contains(&item.episode.series_id)
+    });
+    Ok(())
+}
+
+fn episode_id(episode: &Episode) -> (u32, u32, u32) {
+    (episode.series_id, episode.season, episode.number)
+}
+
 fn read_next_episodes(
     conn: &Connection,
     today: &str,
     limit: u32,
     time_budget: Option<u32>,
+    include_new: bool,
 ) -> Result<Vec<NextEpisode>> {
     let mut stmt = conn.prepare(
         "SELECT e.series_id, e.season, e.number, e.name, e.overview, e.air_date, f.name,
@@ -1549,7 +1725,7 @@ fn read_next_episodes(
              ORDER BY candidate.season, candidate.number LIMIT 1
          )
          WHERE f.archived = 0 AND f.paused = 0
-         AND ((?3 IS NOT NULL AND e.remaining_minutes <= ?3) OR (?3 IS NULL AND (
+         AND (?4 OR (?3 IS NOT NULL AND e.remaining_minutes <= ?3) OR (?3 IS NULL AND (
              EXISTS (SELECT 1 FROM watched w JOIN episodes known USING (series_id, season, number)
                      WHERE w.series_id = f.id AND w.season > 0)
              OR EXISTS (SELECT 1 FROM bookmarks b JOIN episodes known USING (series_id, season, number)
@@ -1562,7 +1738,7 @@ fn read_next_episodes(
          ORDER BY f.name COLLATE NOCASE, f.id LIMIT ?2",
     )?;
     let results = stmt
-        .query_map(params![today, limit, time_budget], |row| {
+        .query_map(params![today, limit, time_budget, include_new], |row| {
             Ok(NextEpisode {
                 episode: read_episode(row)?,
                 series_name: row.get(6)?,
@@ -1866,6 +2042,7 @@ fn decode_backup(data: &[u8]) -> Result<Backup> {
         }
     }
     planning::validate_deferrals(&backup.episode_deferrals, &seen)?;
+    crate::ratings::validate(&backup.ratings, &seen)?;
     labels::validate_backup(&mut backup.labels, &seen)?;
     saved_views::validate(&backup.saved_views, &backup.labels)?;
     personal::validate(&backup.notes, &backup.rewatches, &seen)?;
@@ -3497,6 +3674,116 @@ mod tests {
             target.import_backup(&backup, false)?;
             assert_eq!(target.settings()?.language, language);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn ratings_survive_refresh_and_restore_without_overwriting_local_scores() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        let mut show = catalog(1);
+        show.episodes.push(Episode {
+            season: 0,
+            ..show.episodes[0].clone()
+        });
+        store.save_catalog(&show, TODAY, true)?;
+        store.save_catalog(&catalog(2), TODAY, true)?;
+        for (season, number, value) in [(None, None, 7), (Some(0), None, 8), (Some(1), Some(1), 10)]
+        {
+            store.set_rating(1, season, number, Some(value))?;
+        }
+        store.set_rating(2, None, None, Some(9))?;
+        for value in [0, 11] {
+            assert!(store.set_rating(1, None, None, Some(value)).is_err());
+        }
+        assert!(store.set_rating(1, None, Some(1), Some(5)).is_err());
+        assert!(store.set_rating(1, Some(4), None, Some(5)).is_err());
+        store.save_catalog(&show, TODAY, false)?;
+        let settings = Settings {
+            library_layout: crate::LibraryLayout::Grid,
+            today_sections: vec![crate::TodaySection::Tonight, crate::TodaySection::Premieres],
+            sort_by_rating: true,
+            ..Settings::default()
+        };
+        store.set_settings(&settings)?;
+        let backup = store.export_backup()?;
+        store.set_rating(1, None, None, Some(10))?;
+        store.import_backup(&backup, true)?;
+        assert_eq!(store.ratings(1)?[0].score, 10);
+        store.import_backup(&backup, false)?;
+        assert_eq!(store.settings()?, settings);
+        assert_eq!(store.ratings(1)?.len(), 3);
+        assert_eq!(store.dashboard(TODAY, TODAY)?.top_rated[0].count, 9);
+        assert_eq!(store.dashboard(TODAY, TODAY)?.following[0].series.id, 2);
+        store.set_rating(1, None, None, None)?;
+        assert_eq!(store.ratings(1)?.len(), 2);
+        let mut corrupt = decode_backup(&backup)?;
+        corrupt.ratings[0].score = 11;
+        let bytes = serde_json::to_vec(&corrupt).map_err(|_| CoreError::InvalidBackup)?;
+        assert_eq!(
+            store.import_backup(&bytes, false),
+            Err(CoreError::InvalidBackup)
+        );
+        assert_eq!(store.ratings(1)?.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn today_separates_old_series_and_rotates_new_picks_without_duplicates() -> Result<()> {
+        let store = Store::open(":memory:".into())?;
+        for id in 1..=4 {
+            let mut show = catalog(id);
+            show.episodes[0].air_date = Some("2026-09-01".into());
+            show.episodes.push(Episode {
+                number: 2,
+                ..show.episodes[0].clone()
+            });
+            store.save_catalog(&show, TODAY, true)?;
+        }
+        store.set_watched(&KEY, true, Some("2026-10-22"))?;
+        let recent = EpisodeKey {
+            series_id: 2,
+            ..KEY
+        };
+        store.set_watched(&recent, true, Some("2026-10-01"))?;
+        store.record_rewatch(&recent, "2026-11-18")?;
+        let today = store.dashboard(TODAY, TODAY)?.today;
+        assert_eq!(today.rediscover[0].episode.series_id, 1);
+        assert_eq!(today.continuing[0].episode.series_id, 2);
+        let tomorrow = store.dashboard("2026-11-22", "2026-11-22")?.today;
+        assert_ne!(today.tonight, tomorrow.tonight);
+        store.set_paused(3, true)?;
+        store.set_deferral(
+            &EpisodeKey {
+                series_id: 4,
+                ..KEY
+            },
+            Some("2026-11-29"),
+            TODAY,
+        )?;
+        store.set_settings(&Settings {
+            today_sections: vec![crate::TodaySection::ContinueWatching],
+            ..Settings::default()
+        })?;
+        let simple = store.dashboard(TODAY, TODAY)?.today;
+        assert_eq!(simple.continuing.len(), 2);
+        assert!(simple.tonight.is_none() && simple.rediscover.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn deferral_undo_restores_the_original_date_and_rejects_stale_changes() -> Result<()> {
+        let tracker = crate::Tracker::open(":memory:".into())?;
+        tracker.store.save_catalog(&catalog(1), TODAY, true)?;
+        let undo = tracker.defer_with_undo(KEY, None, TODAY.into())?;
+        assert!(tracker.dashboard(TODAY.into())?.today.premieres.is_empty());
+        let next = tracker.defer_with_undo(KEY, Some("2026-12-01".into()), TODAY.into())?;
+        assert_eq!(
+            tracker.undo_deferral(undo.clone()),
+            Err(CoreError::UndoUnavailable)
+        );
+        tracker.undo_deferral(next)?;
+        tracker.undo_deferral(undo)?;
+        assert_eq!(tracker.dashboard(TODAY.into())?.today.premieres.len(), 1);
         Ok(())
     }
 

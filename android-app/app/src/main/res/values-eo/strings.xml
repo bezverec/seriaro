@@ -343,4 +343,23 @@
     <string name="review_total">Spektoj · %1$d</string>
     <string name="review_share">Kunhavigi bildon</string>
     <string name="review_share_confirm">La bildo enhavas vian spektadon, plej spektitajn seriojn kaj ĝenrojn en %1$s. Ĉu elekti aplikaĵon por kunhavigi ĝin?</string>
+    <string name="more_actions">Pliaj agoj</string>
+    <string name="filters">Filtriloj</string>
+    <string name="active_filters">Filtriloj · %1$d</string>
+    <string name="reset_filters">Restarigi filtrilojn</string>
+    <string name="library_display">Vido de la biblioteko</string>
+    <string name="layout_cards">Kartoj</string>
+    <string name="layout_compact">Kompakta</string>
+    <string name="layout_grid">Afiŝa krado</string>
+    <string name="sort_rating">Plej alte taksitaj unue</string>
+    <string name="rate_series">Taksi serion</string>
+    <string name="rate_season">Taksi sezonon</string>
+    <string name="rate_episode">Taksi epizodon</string>
+    <string name="rating_score">★ %1$d/10</string>
+    <string name="clear_rating">Forigi takson</string>
+    <string name="top_rated">Viaj plej alte taksitaj serioj</string>
+    <string name="today_tonight">Propono por ĉi-vespere</string>
+    <string name="today_rediscover">Repreni post paŭzo</string>
+    <string name="today_sections">Sekcioj de Hodiaŭ</string>
+    <string name="episode_gestures">Glitu dekstren por marki kiel spektitan aŭ maldekstren por prokrasti ĝis la semajnfino. Premtenu por pliaj agoj.</string>
 </resources>

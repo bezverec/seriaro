@@ -2,9 +2,7 @@ package org.seriaro.android
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.KeyboardOptions
@@ -45,26 +43,18 @@ internal fun PositionBar(minutes: UInt, runtime: UInt?) {
 }
 
 @Composable
-internal fun EpisodeControls(
+internal fun PositionDialog(
     state: EpisodeState,
     key: EpisodeKey,
     enabled: Boolean,
     onPosition: (EpisodeKey, UInt) -> Unit,
-    onSkip: (EpisodeKey, Boolean) -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    var editing by rememberSaveable { mutableStateOf(value = false) }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (!state.skipped) ActionButton(R.string.position_edit, enabled) { editing = true }
-        ActionButton(if (state.skipped) R.string.unskip else R.string.skip, enabled) {
-            onSkip(key, !state.skipped)
-        }
-    }
-    if (!editing) return
     var value by rememberSaveable { mutableStateOf(state.positionMinutes?.toString().orEmpty()) }
     val limit = state.episode.runtimeMinutes ?: 1440u
     val minutes = value.toUIntOrNull()?.takeIf { it < limit }
     AlertDialog(
-        onDismissRequest = { editing = false },
+        onDismissRequest = { onDismiss() },
         shape = RectangleShape,
         tonalElevation = 0.dp,
         modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outline),
@@ -83,10 +73,10 @@ internal fun EpisodeControls(
         },
         confirmButton = {
             ActionButton(R.string.save, enabled && minutes != null, primary = true) {
-                editing = false
+                onDismiss()
                 minutes?.let { onPosition(key, it) }
             }
         },
-        dismissButton = { ActionButton(R.string.cancel) { editing = false } },
+        dismissButton = { ActionButton(R.string.cancel) { onDismiss() } },
     )
 }

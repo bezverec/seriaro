@@ -63,6 +63,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
 import org.seriaro.core.EpisodeKey
 import org.seriaro.core.FollowingFilter
 import org.seriaro.core.Language
@@ -242,11 +243,13 @@ private fun TrackerScreen(
         focusSeriesId = key.seriesId.toLong()
         focusEpisodeNumber = key.number.toInt()
     }
+    var expandBackup by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(openBackupSettings) {
         if (openBackupSettings) {
             page = NavigationTab.SETTINGS
             showDetail = false
             action = null
+            expandBackup = true
             onBackupSettingsOpened()
         }
     }
@@ -266,7 +269,7 @@ private fun TrackerScreen(
     LaunchedEffect(hasDashboard) {
         if (hasDashboard && !initialPageChosen) {
             initialPageChosen = true
-            if (state.dashboard?.settings?.startOnToday == true &&
+            if (state.dashboard.settings.startOnToday &&
                 page == NavigationTab.FOLLOWING && libraryPage == LibraryPage.FOLLOWING &&
                 episodeLink == null && !openBackupSettings && !openWeeklyCalendar
             ) {
@@ -527,6 +530,11 @@ private fun TrackerScreen(
                 showDetail && detail != null -> SeriesDetail(
                     series = detail,
                     episodes = state.episodes,
+                    ratings = state.ratings,
+                    today = dashboard.today.date,
+                    onRate = { season, number, score -> model.rate(detail.id, season, number, score) },
+                    onNextWatched = model::markNextWatched,
+                    onDefer = model::deferEpisode,
                     watchedSeasons = state.watchedSeasons,
                     selectedSeason = selectedSeason?.toUInt(),
                     selectSeason = { selectedSeason = it.toInt() },
@@ -583,7 +591,8 @@ private fun TrackerScreen(
                             model.setArchived(it.series, false)
                         }
                     },
-                    continuation = dashboard.continueWatching,
+                    sections = dashboard.settings.todaySections,
+                    onDefer = model::deferEpisode,
                     timeBudget = state.timeBudget,
                     viewingOptions = state.viewingOptions,
                     onTimeBudget = model::setTimeBudget,
@@ -636,6 +645,7 @@ private fun TrackerScreen(
                 )
                 page == NavigationTab.FOLLOWING && libraryPage == LibraryPage.WATCH_STATISTICS -> WatchStatisticsPage(
                     statistics = state.watchStatistics,
+                    topRated = dashboard.topRated,
                     review = state.yearReview,
                     onYear = model::loadYear,
                     enabled = canAct,
@@ -667,6 +677,7 @@ private fun TrackerScreen(
                 page == NavigationTab.FOLLOWING -> FollowingPage(
                     series = dashboard.following,
                     continueWatching = dashboard.continueWatching,
+                    settings = dashboard.settings,
                     spoilerFree = dashboard.settings.spoilerFree,
                     query = followingQuery,
                     changeQuery = { followingQuery = it },
@@ -768,6 +779,8 @@ private fun TrackerScreen(
                     },
                 )
                 page == NavigationTab.SETTINGS -> SettingsScreen(
+                    expandBackup = expandBackup,
+                    onExpanded = { expandBackup = false },
                     settings = dashboard.settings,
                     state = state,
                     model = model,
@@ -812,7 +825,7 @@ private fun StatusMessageBanner(
             containsControls = true,
         ) ?: baseTimeout
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            delay(timeout)
+            delay(timeout.milliseconds)
             dismiss(message)
         }
     }

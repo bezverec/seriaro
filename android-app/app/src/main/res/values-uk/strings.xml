@@ -355,4 +355,23 @@
     <string name="review_total">Перегляди · %1$d</string>
     <string name="review_share">Поділитися зображенням</string>
     <string name="review_share_confirm">Зображення містить вашу активність, найпопулярніші серіали й жанри за %1$s рік. Вибрати застосунок для поширення?</string>
+    <string name="more_actions">Інші дії</string>
+    <string name="filters">Фільтри</string>
+    <string name="active_filters">Фільтри · %1$d</string>
+    <string name="reset_filters">Скинути фільтри</string>
+    <string name="library_display">Вигляд бібліотеки</string>
+    <string name="layout_cards">Картки</string>
+    <string name="layout_compact">Компактний</string>
+    <string name="layout_grid">Сітка постерів</string>
+    <string name="sort_rating">Спочатку найвищі оцінки</string>
+    <string name="rate_series">Оцінити серіал</string>
+    <string name="rate_season">Оцінити сезон</string>
+    <string name="rate_episode">Оцінити серію</string>
+    <string name="rating_score">★ %1$d/10</string>
+    <string name="clear_rating">Вилучити оцінку</string>
+    <string name="top_rated">Ваші найвище оцінені серіали</string>
+    <string name="today_tonight">Вибір на вечір</string>
+    <string name="today_rediscover">Після тривалої перерви</string>
+    <string name="today_sections">Розділи екрана «Сьогодні»</string>
+    <string name="episode_gestures">Проведіть праворуч, щоб позначити серію переглянутою, або ліворуч, щоб відкласти до вихідних. Утримуйте для інших дій.</string>
 </resources>

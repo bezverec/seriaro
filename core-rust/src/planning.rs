@@ -59,13 +59,9 @@ pub(crate) fn set_deferral(
         let changed = conn.execute(
             "INSERT INTO episode_deferrals(series_id, season, number, until_date)
              SELECT e.series_id, e.season, e.number, ?1
-             FROM episodes e JOIN following f ON f.id = e.series_id
+             FROM pending_episodes e JOIN following f ON f.id = e.series_id
              WHERE e.series_id = ?2 AND e.season = ?3 AND e.number = ?4
-               AND e.air_date < ?5 AND f.paused = 0 AND f.archived = 0
-               AND NOT EXISTS (
-                 SELECT 1 FROM watched w WHERE (w.series_id, w.season, w.number) =
-                      (e.series_id, e.season, e.number)
-               )
+               AND e.air_date <= ?5 AND f.paused = 0 AND f.archived = 0
              ON CONFLICT(series_id, season, number) DO UPDATE SET until_date = excluded.until_date",
             params![until, key.series_id, key.season, key.number, today],
         )?;

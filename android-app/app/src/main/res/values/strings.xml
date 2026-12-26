@@ -353,4 +353,23 @@
     <string name="review_total">Viewings · %1$d</string>
     <string name="review_share">Share image</string>
     <string name="review_share_confirm">The image includes your viewing activity, top shows and genres for %1$s. Choose an app to share it with?</string>
+    <string name="more_actions">More actions</string>
+    <string name="filters">Filters</string>
+    <string name="active_filters">Filters · %1$d</string>
+    <string name="reset_filters">Reset filters</string>
+    <string name="library_display">Library view</string>
+    <string name="layout_cards">Cards</string>
+    <string name="layout_compact">Compact</string>
+    <string name="layout_grid">Poster grid</string>
+    <string name="sort_rating">Highest ratings first</string>
+    <string name="rate_series">Rate series</string>
+    <string name="rate_season">Rate season</string>
+    <string name="rate_episode">Rate episode</string>
+    <string name="rating_score">★ %1$d/10</string>
+    <string name="clear_rating">Remove rating</string>
+    <string name="top_rated">Your highest-rated series</string>
+    <string name="today_tonight">Tonight’s pick</string>
+    <string name="today_rediscover">Pick up after a break</string>
+    <string name="today_sections">Today sections</string>
+    <string name="episode_gestures">Swipe right to mark as watched or left to defer until the weekend. Hold an episode for more actions.</string>
 </resources>

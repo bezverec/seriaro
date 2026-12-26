@@ -355,4 +355,23 @@
     <string name="review_total">Zhlédnutí · %1$d</string>
     <string name="review_share">Sdílet obrázek</string>
     <string name="review_share_confirm">Obrázek obsahuje tvoji aktivitu, nejsledovanější seriály a žánry za rok %1$s. Vybrat aplikaci pro sdílení?</string>
+    <string name="more_actions">Další akce</string>
+    <string name="filters">Filtry</string>
+    <string name="active_filters">Filtry · %1$d</string>
+    <string name="reset_filters">Obnovit výchozí filtry</string>
+    <string name="library_display">Zobrazení knihovny</string>
+    <string name="layout_cards">Karty</string>
+    <string name="layout_compact">Kompaktní</string>
+    <string name="layout_grid">Mřížka plakátů</string>
+    <string name="sort_rating">Nejlépe hodnocené první</string>
+    <string name="rate_series">Ohodnotit seriál</string>
+    <string name="rate_season">Ohodnotit řadu</string>
+    <string name="rate_episode">Ohodnotit epizodu</string>
+    <string name="rating_score">★ %1$d/10</string>
+    <string name="clear_rating">Smazat hodnocení</string>
+    <string name="top_rated">Tvoje nejlépe hodnocené seriály</string>
+    <string name="today_tonight">Tip na večer</string>
+    <string name="today_rediscover">Po delší pauze</string>
+    <string name="today_sections">Sekce obrazovky Dnes</string>
+    <string name="episode_gestures">Tahem doprava označíš epizodu jako zhlédnutou, doleva ji odložíš na víkend. Podržením otevřeš další akce.</string>
 </resources>

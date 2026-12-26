@@ -12,10 +12,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.annotation.StringRes
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.Role
+import org.seriaro.core.TodaySection
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -58,9 +63,10 @@ import org.seriaro.core.ThemeMode
 import org.seriaro.core.ThemeSettings
 import java.util.Collections
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsScreen(
+    expandBackup: Boolean,
+    onExpanded: () -> Unit,
     settings: Settings,
     state: ScreenState,
     model: TrackerViewModel,
@@ -79,13 +85,34 @@ internal fun SettingsScreen(
         if (granted) model.applySettings(settings.copy(weeklyPremiereDigest = true))
     }
     val activity = LocalActivity.current
+    var expanded by rememberSaveable { mutableStateOf<Int?>(null) }
+    LaunchedEffect(expandBackup) {
+        if (expandBackup) {
+            expanded = R.string.backup
+            onExpanded()
+        }
+    }
+    @Composable
+    fun Category(title: Int, content: @Composable () -> Unit) {
+        val open = expanded == title
+        BorderedPanel {
+            Row(
+                Modifier.fillMaxWidth().clickable { expanded = if (open) null else title }.padding(vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Icon(painterResource(R.drawable.ic_move_up), null, Modifier.rotate(if (open) 0f else 180f))
+            }
+            if (open) content()
+        }
+    }
     Column(
         Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = screenSpacing,
     ) {
         SectionHeading(R.string.nav_settings)
-        BorderedPanel {
-            SettingsHeading(R.string.appearance)
+        Category(R.string.appearance) {
             OptionRow {
                 ThemeMode.entries.forEach { mode ->
                     ActionButton(mode.title, enabled, settings.theme.mode == mode) {
@@ -106,17 +133,18 @@ internal fun SettingsScreen(
                 }
             }
         }
-        BorderedPanel {
-            SettingsHeading(R.string.navigation_order)
+        Category(R.string.navigation_order) {
             NavigationOrder(settings.navigationOrder, enabled) { order ->
-                model.applySettings(settings.copy(navigationOrder = order))
+                model.applySettings(settings.copy(navigationOrder = order), showConfirmation = false)
             }
+        }
+        Category(R.string.today_sections) {
+            TodayOrder(settings.todaySections, enabled) { model.applySettings(settings.copy(todaySections = it), showConfirmation = false) }
             ActionButton(R.string.start_on_today, enabled, settings.startOnToday) {
                 model.applySettings(settings.copy(startOnToday = !settings.startOnToday))
             }
         }
-        BorderedPanel {
-            SettingsHeading(R.string.spoiler_free)
+        Category(R.string.spoiler_free) {
             Subtle(stringResource(R.string.spoiler_free_hint))
             ActionButton(
                 if (settings.spoilerFree) R.string.show_episode_details else R.string.hide_episode_details,
@@ -125,8 +153,7 @@ internal fun SettingsScreen(
                 model.applySettings(settings.copy(spoilerFree = !settings.spoilerFree))
             }
         }
-        BorderedPanel {
-            SettingsHeading(R.string.notifications)
+        Category(R.string.notifications) {
             Subtle(stringResource(R.string.notifications_hint))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 ActionButton(R.string.notifications_enabled, enabled, settings.notificationsEnabled) {
@@ -156,8 +183,7 @@ internal fun SettingsScreen(
             Subtle(stringResource(R.string.weekly_premiere_digest_hint))
             ActionButton(R.string.notifications_action, enabled, onClick = onNotifications)
         }
-        BorderedPanel {
-            SettingsHeading(R.string.backup)
+        Category(R.string.backup) {
             Subtle(stringResource(R.string.backup_hint))
             state.dashboard?.backupStatus?.let { status ->
                 val savedOn = status.lastSavedOn
@@ -175,8 +201,7 @@ internal fun SettingsScreen(
             ActionButton(R.string.merge_file, enabled) { onImport(true) }
             ActionButton(R.string.replace_file, enabled) { onImport(false) }
         }
-        BorderedPanel {
-            SettingsHeading(R.string.webdav)
+        Category(R.string.webdav) {
             Subtle(stringResource(R.string.webdav_hint))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
                 WebDavLocalNetworkPermission(enabled)
@@ -203,8 +228,8 @@ internal fun SettingsScreen(
             ActionButton(R.string.merge_webdav, configured) { onDownload(true) }
             ActionButton(R.string.replace_webdav, configured) { onDownload(false) }
         }
-        BorderedPanel {
-            SettingsHeading(R.string.about)
+        Category(R.string.about) {
+            Subtle(stringResource(R.string.episode_gestures))
             val uri = LocalUriHandler.current
             val credit = stringResource(R.string.tvmaze_license)
             Subtle(credit)
@@ -267,6 +292,38 @@ private fun WebDavLocalNetworkPermission(enabled: Boolean) {
             },
             dismissButton = { ActionButton(R.string.cancel) { dialog = null } },
         )
+    }
+}
+
+@Composable
+private fun TodayOrder(visible: List<TodaySection>, enabled: Boolean, update: (List<TodaySection>) -> Unit) {
+    val sections = visible + TodaySection.entries.filterNot { it in visible }
+    sections.forEachIndexed { index, section ->
+        val label = stringResource(section.label)
+        val checked = section in visible
+        val move = { destination: Int ->
+            update(visible.toMutableList().apply { Collections.swap(this, index, destination) })
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f).toggleable(checked, enabled && (!checked || visible.size > 1), Role.Checkbox) {
+                    update(if (it) visible + section else visible - section)
+                }.padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Checkbox(checked, null, enabled = enabled && (!checked || visible.size > 1))
+                Text(label)
+            }
+            if (checked) {
+                OutlinedIconButton({ move(index - 1) }, enabled = enabled && index > 0, shape = RectangleShape) {
+                    Icon(painterResource(R.drawable.ic_move_up), stringResource(R.string.move_tab_up, label))
+                }
+                OutlinedIconButton({ move(index + 1) }, enabled = enabled && index < visible.lastIndex, shape = RectangleShape) {
+                    Icon(painterResource(R.drawable.ic_move_up), stringResource(R.string.move_tab_down, label), Modifier.rotate(180f))
+                }
+            }
+        }
     }
 }
 

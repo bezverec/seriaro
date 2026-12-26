@@ -27,6 +27,7 @@ import org.seriaro.core.YearReview
 @Composable
 internal fun WatchStatisticsPage(
     statistics: WatchStatistics?,
+    topRated: List<org.seriaro.core.RankedItem>,
     review: YearReview?,
     onYear: (Int) -> Unit,
     enabled: Boolean,
@@ -39,6 +40,17 @@ internal fun WatchStatisticsPage(
             SectionHeading(R.string.watch_statistics)
         }
         if (review != null) item { YearReviewPanel(review, enabled, onYear) }
+        if (topRated.isNotEmpty()) item {
+            BorderedPanel {
+                Text(stringResource(R.string.top_rated), style = MaterialTheme.typography.titleMedium)
+                topRated.forEach { entry ->
+                    Row(Modifier.fillMaxWidth()) {
+                        Text(entry.name, Modifier.weight(1f))
+                        RatingLabel(entry.count)
+                    }
+                }
+            }
+        }
         if (statistics == null) {
             item {
                 if (enabled) ActionButton(R.string.retry, onClick = onRetry)
